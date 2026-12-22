@@ -36,17 +36,19 @@ def main() -> int:
         )
         return 1
 
-    reverse = git("apply", "--reverse", "--check", str(PATCH), check=False)
+    # The stored patch uses zero-context hunks because its upstream context
+    # includes whitespace-only lines. Tell Git explicitly to accept that format.
+    reverse = git("apply", "--unidiff-zero", "--reverse", "--check", str(PATCH), check=False)
     if reverse.returncode == 0:
         print("Stable Audio DrumShed patch is already applied.")
         return 0
 
-    forward = git("apply", "--check", str(PATCH), check=False)
+    forward = git("apply", "--unidiff-zero", "--check", str(PATCH), check=False)
     if forward.returncode != 0:
         print(forward.stderr.strip() or "Stable Audio patch does not apply cleanly.", file=sys.stderr)
         return 1
 
-    git("apply", str(PATCH))
+    git("apply", "--unidiff-zero", str(PATCH))
     print("Applied DrumShed Stable Audio CLI and ignore-rule patch.")
     return 0
 
