@@ -1,0 +1,35 @@
+{
+  "stable_audio_3": {
+    "repo_id": "stabilityai/stable-audio-3-optimized",
+    "revision": "main",
+    "bundles": {
+      "sm-music": [
+        "MLX/dit_sm-music_f16.npz",
+        "MLX/same_s_decoder_f32.npz",
+        "MLX/same_s_encoder_f32.npz"
+      ],
+      "sm-sfx": [
+        "MLX/dit_sm-sfx_f16.npz",
+        "MLX/same_s_decoder_f32.npz",
+        "MLX/same_s_encoder_f32.npz"
+      ],
+      "medium": [
+        "MLX/dit_medium_f16.npz",
+        "MLX/same_l_decoder_f32.npz",
+        "MLX/same_l_encoder_f32.npz"
+      ]
+    },
+    "shared_files": ["MLX/t5gemma_f16.npz"],
+    "t5gemma_source_model_id": "google/t5gemma-b-b-ul2"
+  },
+  "clap2_xs": {
+    "repo_id": "laion/clap2-xs-audioxl-s1B",
+    "revision": "main",
+    "open_clip_model_name": "naflexclap_xs",
+    "open_clip_pretrained_tag": "laion_audio_xl_s1b",
+    "weight_filenames": [
+      "open_clip_model.safetensors",
+      "open_clip_pytorch_model.bin"
+    ]
+  }
+}

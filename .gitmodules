@@ -1,0 +1,7 @@
+[submodule "third_party/stable-audio-3"]
+	path = third_party/stable-audio-3
+	url = https://github.com/Stability-AI/stable-audio-3.git
+	ignore = dirty
+[submodule "third_party/JUCE"]
+	path = third_party/JUCE
+	url = https://github.com/juce-framework/JUCE.git

@@ -1,0 +1,10 @@
+numpy
+soundfile
+sounddevice
+librosa
+scikit-learn
+open_clip_torch>=4.2.1
+mido
+python-rtmidi
+huggingface_hub
+ipykernel

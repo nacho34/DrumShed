@@ -1,0 +1,31 @@
+# Python environments and bytecode
+.venv/
+.venv-*/
+venv/
+__pycache__/
+*.py[cod]
+
+# CMake, IDE, and platform artifacts
+build/
+**/build/
+.DS_Store
+*.xcuserstate
+
+# Jupyter transient state
+.ipynb_checkpoints/
+
+# Generated audio, manifests, and temporary model output
+output/
+**/output/
+
+# Downloaded model weights and local checkpoints
+*.safetensors
+*.ckpt
+*.pth
+*.pt
+third_party/stable-audio-3/optimized/mlx/models/mlx/*.npz
+
+# Local credentials and environment settings
+.env
+.env.*
+!.env.example

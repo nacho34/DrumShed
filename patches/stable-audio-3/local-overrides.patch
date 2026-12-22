@@ -1,0 +1,182 @@
+diff --git a/.gitignore b/.gitignore
+index b6c26ac..cac61f8 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -178,0 +179,4 @@ wandb/*
++
++# DrumShed runtime artifacts and downloaded model checkpoints
++output/
++optimized/mlx/models/mlx/*.npz
+diff --git a/optimized/mlx/README.md b/optimized/mlx/README.md
+index 6f90633..3cd484f 100644
+--- a/optimized/mlx/README.md
++++ b/optimized/mlx/README.md
+@@ -279 +279,3 @@ are interchangeable in either direction.
+-| `--init-audio`        | —        | WAV (44.1 kHz, 16-bit PCM) input for audio-to-audio / inpaint         |
++| `--init-audio`        | —        | Reference WAV for audio-to-audio / inpaint; common formats supported |
++| `--blend-audio`       | —        | Second WAV; encode with SAME and interpolate with `--init-audio`    |
++| `--latent-blend`      | 0.5      | `0` = init latent, `1` = blend WAV latent                            |
+diff --git a/optimized/mlx/scripts/sa3_mlx.py b/optimized/mlx/scripts/sa3_mlx.py
+index 7de8361..e6ab9e1 100644
+--- a/optimized/mlx/scripts/sa3_mlx.py
++++ b/optimized/mlx/scripts/sa3_mlx.py
+@@ -248,2 +248,3 @@ def read_wav(path: str) -> np.ndarray:
+-    Handles 16-bit PCM at 44.1 kHz natively. Falls back to ffmpeg for any
+-    other format (24-bit, 32-bit float, 48 kHz, etc.)
++    Handles 16-bit PCM at 44.1 kHz natively. Uses ffmpeg for other formats
++    when available, then falls back to soundfile plus linear resampling, like
++    the Gradio runner.
+@@ -263 +264,3 @@ def read_wav(path: str) -> np.ndarray:
+-    # Fallback: decode via ffmpeg — handles any sample rate, bit depth, or format
++    # Fallback: use ffmpeg when available. If it is not installed (or cannot
++    # decode this file), mirror sa3_gradio.py's soundfile + linear-resample
++    # fallback so CLI and Gradio accept the same uploaded reference audio.
+@@ -270,8 +273,24 @@ def read_wav(path: str) -> np.ndarray:
+-    except FileNotFoundError:
+-        raise RuntimeError(
+-            f"{path}: unsupported WAV format. Install ffmpeg to handle 24-bit/32-bit/48kHz audio:\n"
+-            f"  brew install ffmpeg\n"
+-            f"Or convert manually: ffmpeg -i \"{path}\" -ar {SAMPLE_RATE} -ac 2 -sample_fmt s16 resampled.wav"
+-        )
+-    except subprocess.CalledProcessError as e:
+-        raise RuntimeError(f"{path}: ffmpeg failed — {e.stderr.decode().strip()}")
++    except (FileNotFoundError, subprocess.CalledProcessError) as ffmpeg_error:
++        try:
++            import soundfile as sf
++
++            data, sr = sf.read(path, dtype="float32", always_2d=True)  # (T, ch)
++            y = data.T
++            y = np.stack([y[0], y[0]]) if y.shape[0] == 1 else y[:2]
++            if sr != SAMPLE_RATE and y.shape[-1] > 0:
++                in_len = y.shape[-1]
++                new_len = max(1, int(round(in_len * SAMPLE_RATE / sr)))
++                scale = in_len / new_len
++                pos = np.clip((np.arange(new_len) + 0.5) * scale - 0.5, 0, in_len - 1)
++                y = np.stack([np.interp(pos, np.arange(in_len), ch) for ch in y])
++            return np.ascontiguousarray(y, dtype=np.float32)
++        except Exception as soundfile_error:
++            detail = (
++                "ffmpeg is not installed"
++                if isinstance(ffmpeg_error, FileNotFoundError)
++                else f"ffmpeg failed: {(ffmpeg_error.stderr or b'').decode(errors='replace').strip()}"
++            )
++            raise RuntimeError(
++                f"{path}: could not decode reference audio ({detail}); "
++                f"soundfile fallback also failed: {soundfile_error}"
++            ) from soundfile_error
+@@ -304 +323 @@ def _preflight_download(args) -> None:
+-    if args.init_audio:
++    if args.init_audio or args.blend_audio:
+@@ -351,0 +371,2 @@ def main():
++            "  latent blend     --prompt P --init-audio A.wav --blend-audio B.wav "
++            "--latent-blend α [--init-noise-level σ]\n"
+@@ -367 +388 @@ def main():
+-                    help="Path to a WAV file (44.1 kHz, 16-bit PCM, stereo or mono) to use as the "
++                    help="Path to a WAV file to use as the "
+@@ -370 +391,8 @@ def main():
+-                         "Audio is trimmed or zero-padded to match --seconds.")
++                         "Audio is trimmed or zero-padded to match --seconds; common WAV formats "
++                         "are supported via ffmpeg or soundfile.")
++    ap.add_argument("--blend-audio", default=None,
++                    help="Optional second WAV to encode with the same SAME encoder as --init-audio. "
++                         "Its latent is interpolated with the init latent before noise is added.")
++    ap.add_argument("--latent-blend", type=float, default=0.5,
++                    help="Interpolation weight for --blend-audio: 0 = --init-audio latent, "
++                         "1 = --blend-audio latent. Requires both audio flags.")
+@@ -473,0 +502,8 @@ def main():
++    if not 0.0 <= args.latent_blend <= 1.0:
++        ap.error(f"--latent-blend must be between 0 and 1 (got {args.latent_blend})")
++    if args.blend_audio and not args.init_audio:
++        ap.error("--blend-audio requires --init-audio as the source latent")
++    if args.latent_blend != 0.5 and not args.blend_audio:
++        ap.error("a non-default --latent-blend requires --blend-audio")
++    if args.blend_audio and args.inpaint_range is not None:
++        ap.error("--blend-audio cannot be combined with --inpaint-range")
+@@ -533,0 +570 @@ def main():
++            "latent-blend" if args.blend_audio else
+@@ -571,0 +609,4 @@ def main():
++        if args.blend_audio:
++            print(f"  {k('blend audio')}  {bold(args.blend_audio)}")
++            print(f"  {k('latent blend')}  {bold(f'{args.latent_blend:.3f}')} "
++                  f"{dim('(0=init audio, 1=blend audio)')}")
+@@ -639 +680 @@ def main():
+-    # ── 3a. (audio-to-audio only) Encode init_audio → init_latents ──
++    # ── 3a. Encode audio reference(s) → SAME latents ──
+@@ -641,2 +682,2 @@ def main():
+-    if args.init_audio:
+-        stage("[3a]", f"Encoding init audio → latents")
++    if args.init_audio or args.blend_audio:
++        stage("[3a]", "Encoding reference audio → latents")
+@@ -647,5 +688,3 @@ def main():
+-        t0 = time.time()
+-        # The ENCODER (SAME-S) needs T_audio_patches divisible by `pad_mod` (32) → an
+-        # even latent length. T_lat itself stays the natural-ceil (decoder-independent)
+-        # value; we only round the encode grid UP to the modulo, then trim the latent
+-        # back to T_lat. This keeps the DiT/noise path identical across decoders.
++        # Both files use the exact same length, channel, patching, and SAME encoder
++        # path as ordinary audio-to-audio input. This makes their latent tensors
++        # directly interpolable at matching positions.
+@@ -656,10 +694,0 @@ def main():
+-        audio_np = read_wav(args.init_audio)                                  # (2, T_audio_in)
+-        if audio_np.shape[-1] >= target_samples:
+-            audio_np = audio_np[:, :target_samples]
+-            init_action = f"trimmed to {target_samples} samples"
+-        else:
+-            pad = target_samples - audio_np.shape[-1]
+-            audio_np = np.pad(audio_np, ((0, 0), (0, pad)), mode="constant")
+-            init_action = f"zero-padded by {pad} samples"
+-        audio_np = audio_np[None, ...]                                        # (1, 2, T)
+-        sub(f"read+prep ({init_action})  {(time.time()-t0)*1000:.0f} ms")
+@@ -667,9 +696,39 @@ def main():
+-        # Patch + encode (encoder always runs FP32 — softnorm-bottleneck-sensitive)
+-        t0 = time.time()
+-        patches_np = patch_audio(audio_np, patch_size=256)                     # (1, 512, enc_T_lat*16)
+-        # Sanity: T_audio_patches must be divisible by encoder's required modulo
+-        assert patches_np.shape[-1] % pad_mod == 0, (
+-            f"T_audio_patches={patches_np.shape[-1]} not divisible by {pad_mod} "
+-            f"(decoder={args.decoder})"
+-        )
+-        init_latents = enc_model(mx.array(patches_np))[..., :T_lat]            # trim to natural T_lat
++        def encode_reference(path: str, label: str):
++            t0 = time.time()
++            audio_np = read_wav(path)                                         # (2, T_audio_in)
++            if audio_np.shape[-1] >= target_samples:
++                audio_np = audio_np[:, :target_samples]
++                action = f"trimmed to {target_samples} samples"
++            else:
++                pad = target_samples - audio_np.shape[-1]
++                audio_np = np.pad(audio_np, ((0, 0), (0, pad)), mode="constant")
++                action = f"zero-padded by {pad} samples"
++            audio_np = audio_np[None, ...]                                    # (1, 2, T)
++            patches_np = patch_audio(audio_np, patch_size=256)
++            assert patches_np.shape[-1] % pad_mod == 0, (
++                f"T_audio_patches={patches_np.shape[-1]} not divisible by {pad_mod} "
++                f"(decoder={args.decoder})"
++            )
++            latents = enc_model(mx.array(patches_np))[..., :T_lat]
++            mx.eval(latents)
++            _stage_peak_b(f"{label} encode")
++            sub(f"{label}: {action}; latent shape {latents.shape}; "
++                f"encode {(time.time()-t0)*1000:.0f} ms")
++            return latents.astype(dtype)
++
++        source_latents = encode_reference(args.init_audio, "source") if args.init_audio else None
++        if args.blend_audio:
++            blend_latents = encode_reference(args.blend_audio, "blend")
++            alpha = float(args.latent_blend)
++            if alpha == 0.0:
++                init_latents = source_latents
++            elif alpha == 1.0:
++                init_latents = blend_latents
++            else:
++                init_latents = (
++                    source_latents.astype(mx.float32) * (1.0 - alpha)
++                    + blend_latents.astype(mx.float32) * alpha
++                ).astype(dtype)
++            sub(f"latent interpolation: source × {1.0-alpha:.3f} + blend × {alpha:.3f}")
++        else:
++            init_latents = source_latents
+@@ -677,3 +735,0 @@ def main():
+-        _stage_peak_b('Init audio encode')
+-        sub(f"encode  {(time.time()-t0)*1000:.0f} ms   latents {init_latents.shape}")
+-        init_latents = init_latents.astype(dtype)
