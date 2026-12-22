@@ -72,6 +72,20 @@ Build the standalone app with `--target StableAudioDrumSampler_Standalone`.
 The Python interpreter can be overridden at CMake configure time with
 `-DDRUM_UI_PYTHON=/path/to/python`.
 
+## Update the installed Logic component
+
+Close Logic Pro, then run this from any directory:
+
+```sh
+/path/to/DrumShed/scripts/update_logic_component.sh
+```
+
+The script pulls the latest `main`, updates submodules, applies the Stable
+Audio patch, builds the AU, and installs it under
+`~/Library/Audio/Plug-Ins/Components/`. If a component is already installed,
+the script keeps it as a timestamped backup. Set `DRUMSHED_BUILD_JOBS` to
+change the build parallelism; it defaults to 4.
+
 ## Prototypes
 
 Open the notebooks under `prototypes/notebooks/` from this repository. Their
