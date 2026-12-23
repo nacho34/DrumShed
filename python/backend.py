@@ -139,6 +139,56 @@ def run(request):
                           "clusters": materialize_loaded_preset(clusters)}})
         return
 
+    if operation == "preset_append_cluster":
+        path = Path(request["path"])
+        clusters = builder.load_sampler_preset(path)
+        if len(clusters) >= 128 - builder.MIDI_BASE_NOTE:
+            raise ValueError("The target kit already uses all 92 MIDI notes starting at 36.")
+
+        source = request["cluster"]
+        bank = []
+        for hit in source.get("bank", []):
+            versions = {}
+            for expression in ("original", "soft", "loud"):
+                versions[expression], sr = sf.read(
+                    hit["audio_paths"][expression], dtype="float32", always_2d=True
+                )
+                if sr != builder.SAMPLE_RATE:
+                    raise ValueError(
+                        f"Kit piece sample is {sr} Hz; expected {builder.SAMPLE_RATE} Hz."
+                    )
+            bank.append({**versions,
+                         "member_index": int(hit["member_index"]),
+                         "source_hit_index": int(hit["source_hit_index"])})
+        if not bank:
+            raise ValueError("The selected kit piece contains no audio hits.")
+
+        cluster = {
+            "uid": uuid.uuid4().hex,
+            "name": str(source.get("name", "Kit piece")),
+            "piece": str(source.get("piece", "")),
+            "source_cluster_id": str(source.get("source_cluster_id", "")),
+            "source_run_dir": str(source.get("source_run_dir", "")),
+            "cluster_size": int(source.get("cluster_size", len(bank))),
+            "pad_settings": source.get("pad_settings", {}),
+            "bank": bank,
+        }
+        midi_note = builder.MIDI_BASE_NOTE + len(clusters)
+        clusters.append(cluster)
+
+        staged_path = path.with_name(f".{path.stem}.append-{uuid.uuid4().hex}.zip")
+        try:
+            builder.save_sampler_preset(staged_path, clusters)
+            staged_path.replace(path)
+        finally:
+            staged_path.unlink(missing_ok=True)
+
+        log(f"Added '{cluster['name']}' to {path.stem} at MIDI note {midi_note}.")
+        emit({"type": "result", "operation": operation,
+              "payload": {"path": str(path), "cluster_name": cluster["name"],
+                          "midi_note": midi_note, "cluster_count": len(clusters)}})
+        return
+
     raise ValueError(f"Unknown plugin operation: {operation!r}")
 
 

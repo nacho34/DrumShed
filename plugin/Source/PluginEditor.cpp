@@ -29,6 +29,19 @@ std::unique_ptr<juce::AudioFormatReader> openAudioReader (const juce::File& file
     return std::unique_ptr<juce::AudioFormatReader> (formats.createReaderFor (file));
 }
 
+juce::File drumShedDataDirectory()
+{
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+        .getChildFile ("Application Support")
+        .getChildFile ("Wesley Studios")
+        .getChildFile ("Drum Shed");
+}
+
+juce::File drumShedPresetDirectory()
+{
+    return drumShedDataDirectory().getChildFile ("Kits");
+}
+
 bool readAudio (const juce::File& file, DrumAudioVersion& output, juce::String& error)
 {
     auto reader = openAudioReader (file);
@@ -220,6 +233,12 @@ public:
         addAndMakeVisible (status);
         savePresetButton.onClick = [this] { editor.savePreset(); };
         loadPresetButton.onClick = [this] { editor.loadPreset(); };
+        presetName.setTextToShowWhenEmpty ("Kit name", juce::Colour (0xff889795));
+        presetName.setText (editor.getPresetName(), juce::dontSendNotification);
+        presetName.setTooltip ("Name used when saving this kit in the Drum Shed kits folder");
+        styleTextEditor (presetName);
+        presetName.onTextChange = [this] { editor.setPresetName (presetName.getText()); };
+        addAndMakeVisible (presetName);
         addAndMakeVisible (savePresetButton);
         addAndMakeVisible (loadPresetButton);
         filterGroup.setText ("Per-pad mix and filters");
@@ -329,6 +348,9 @@ public:
                         juce::dontSendNotification);
         savePresetButton.setEnabled (! clusters.isEmpty() && ! editor.isBusy());
         loadPresetButton.setEnabled (! editor.isBusy());
+        if (! presetName.hasKeyboardFocus (true)
+            && presetName.getText() != editor.getPresetName())
+            presetName.setText (editor.getPresetName(), juce::dontSendNotification);
         if (clusters.size() != lastClusterCount)
         {
             lastClusterCount = clusters.size();
@@ -355,11 +377,13 @@ public:
     {
         auto area = getLocalBounds().reduced (30);
         auto statusRow = area.removeFromTop (36);
-        auto loadBounds = statusRow.removeFromRight (126);
+        auto loadBounds = statusRow.removeFromRight (112);
         loadPresetButton.setBounds (loadBounds.withSizeKeepingCentre (loadBounds.getWidth(), 28));
         statusRow.removeFromRight (6);
-        auto saveBounds = statusRow.removeFromRight (126);
+        auto saveBounds = statusRow.removeFromRight (112);
         savePresetButton.setBounds (saveBounds.withSizeKeepingCentre (saveBounds.getWidth(), 28));
+        statusRow.removeFromRight (8);
+        presetName.setBounds (statusRow.removeFromRight (170).withSizeKeepingCentre (170, 28));
         status.setBounds (statusRow);
         area.removeFromTop (8);
         auto filters = area.removeFromRight (280);
@@ -504,6 +528,7 @@ private:
     }
 
     juce::Label status;
+    juce::TextEditor presetName;
     juce::TextButton savePresetButton { "Save preset..." }, loadPresetButton { "Load preset..." };
     juce::GroupComponent filterGroup;
     juce::Label filterPadLabel, volumeLabel, attackLabel, sensitivityLabel;
@@ -525,6 +550,12 @@ public:
         heading.setText ("Current kit pieces - row order sets MIDI notes beginning at 36", juce::dontSendNotification);
         heading.setColour (juce::Label::textColourId, juce::Colour (0xffd5dddd));
         addAndMakeVisible (heading);
+        presetName.setTextToShowWhenEmpty ("Kit name", juce::Colour (0xff889795));
+        presetName.setText (editor.getPresetName(), juce::dontSendNotification);
+        presetName.setTooltip ("Name used when saving this kit in the Drum Shed kits folder");
+        styleTextEditor (presetName);
+        presetName.onTextChange = [this] { editor.setPresetName (presetName.getText()); };
+        addAndMakeVisible (presetName);
         listModel->rowCount = [this] { return editor.getLockedClusters().size(); };
         listModel->rowText = [this] (int row) { return editor.lockedRowText (row); };
         listModel->showPlayButton = true;
@@ -543,6 +574,7 @@ public:
         addAndMakeVisible (moveDown);
         addAndMakeVisible (rename);
         addAndMakeVisible (deleteButton);
+        addAndMakeVisible (addToOtherKit);
         addAndMakeVisible (clear);
         addAndMakeVisible (save);
         addAndMakeVisible (load);
@@ -550,6 +582,7 @@ public:
         moveDown.onClick = [this] { editor.moveLocked (list.getSelectedRow(), 1); };
         rename.onClick = [this] { editor.renameLocked (list.getSelectedRow()); };
         deleteButton.onClick = [this] { editor.deleteLocked (list.getSelectedRow()); };
+        addToOtherKit.onClick = [this] { editor.addSelectedClusterToOtherKit (list.getSelectedRow()); };
         clear.onClick = [this] { editor.clearKit(); };
         save.onClick = [this] { editor.savePreset(); };
         load.onClick = [this] { editor.loadPreset(); };
@@ -578,8 +611,10 @@ public:
         auto loadBounds = header.removeFromRight (126);
         load.setBounds (loadBounds);
         header.removeFromRight (6);
-        auto saveBounds = header.removeFromRight (126);
+        auto saveBounds = header.removeFromRight (112);
         save.setBounds (saveBounds);
+        header.removeFromRight (8);
+        presetName.setBounds (header.removeFromRight (170));
         heading.setBounds (header);
         area.removeFromTop (6);
         auto actions = area.removeFromBottom (42);
@@ -587,6 +622,7 @@ public:
         moveDown.setBounds (actions.removeFromLeft (100)); actions.removeFromLeft (10);
         rename.setBounds (actions.removeFromLeft (110)); actions.removeFromLeft (8);
         deleteButton.setBounds (actions.removeFromLeft (90)); actions.removeFromLeft (8);
+        addToOtherKit.setBounds (actions.removeFromLeft (142)); actions.removeFromLeft (8);
         clear.setBounds (actions.removeFromRight (110));
         list.setBounds (area);
     }
@@ -600,16 +636,22 @@ private:
         moveDown.setEnabled (hasSelection && row + 1 < editor.getLockedClusters().size() && ! editor.isBusy());
         rename.setEnabled (hasSelection && ! editor.isBusy());
         deleteButton.setEnabled (hasSelection && ! editor.isBusy());
+        addToOtherKit.setEnabled (hasSelection && ! editor.isBusy());
         clear.setEnabled (! editor.getLockedClusters().isEmpty() && ! editor.isBusy());
         save.setEnabled (! editor.getLockedClusters().isEmpty() && ! editor.isBusy());
         load.setEnabled (! editor.isBusy());
+        if (! presetName.hasKeyboardFocus (true)
+            && presetName.getText() != editor.getPresetName())
+            presetName.setText (editor.getPresetName(), juce::dontSendNotification);
     }
 
     std::unique_ptr<ClusterRows> listModel;
     juce::ListBox list;
     juce::Label heading;
+    juce::TextEditor presetName;
     juce::TextButton moveUp { "Move up" }, moveDown { "Move down" }, rename { "Rename" };
     juce::TextButton deleteButton { "Delete" };
+    juce::TextButton addToOtherKit { "Add to other kit" };
     juce::TextButton clear { "Clear kit..." };
     juce::TextButton save { "Save preset..." }, load { "Load preset..." };
 };
@@ -668,7 +710,7 @@ public:
 
         listModel->rowCount = [this] { return editor.getPendingClusters().size(); };
         listModel->rowText = [this] (int row) { return editor.pendingRowText (row); };
-        listModel->rowIsChecked = [this] (int row) { return selectedRows.contains (row); };
+        listModel->rowIsChecked = [this] (int row) { return editor.isPendingRowSelected (row); };
         listModel->showPlayButton = true;
         listModel->rowClicked = [this] (int row, int x)
         {
@@ -687,15 +729,15 @@ public:
         addAndMakeVisible (lock); addAndMakeVisible (discard);
         generate.onClick = [this]
         {
-            selectedRows.clear();
+            editor.clearPendingSelection();
             editor.requestGenerate (style.getText(), kitPieces.joinIntoString (","), bars.getText().getIntValue(),
                                     bpm.getText().getIntValue(), seed.getText().getIntValue(),
                                     steps.getText().getIntValue());
         };
-        lock.onClick = [this] { editor.requestLockSelected (selectedRows); };
+        lock.onClick = [this] { editor.requestLockSelected (editor.getSelectedPendingRows()); };
         discard.onClick = [this]
         {
-            selectedRows.clear();
+            editor.clearPendingSelection();
             editor.discardPending();
         };
         refresh();
@@ -705,14 +747,7 @@ public:
     {
         const auto pendingCount = editor.getPendingClusters().size();
         if (pendingCount == 0)
-            selectedRows.clear();
-        else
-        for (int index = selectedRows.size() - 1; index >= 0; --index)
-            {
-                const auto row = selectedRows[index];
-                if (row >= pendingCount)
-                    selectedRows.removeRange (juce::Range<int> (row, row + 1));
-            }
+            editor.clearPendingSelection();
         list.updateContent();
         updateButtons();
     }
@@ -766,7 +801,7 @@ private:
     void updateButtons()
     {
         const auto hasPending = ! editor.getPendingClusters().isEmpty();
-        const auto selected = ! selectedRows.isEmpty();
+        const auto selected = ! editor.getSelectedPendingRows().isEmpty();
         const auto progressText = editor.statusMessage;
         auto calls = juce::String();
         auto percent = juce::String();
@@ -830,11 +865,7 @@ private:
 
     void toggleRowSelection (int row)
     {
-        if (editor.isBusy() || row < 0 || row >= editor.getPendingClusters().size()) return;
-        if (selectedRows.contains (row))
-            selectedRows.removeRange (juce::Range<int> (row, row + 1));
-        else
-            selectedRows.addRange (juce::Range<int> (row, row + 1));
+        editor.togglePendingRowSelection (row);
         list.repaintRow (row);
         updateButtons();
     }
@@ -849,12 +880,50 @@ private:
     juce::TextButton addPiece { "Add piece" }, removePiece { "Remove selected" };
     juce::TextButton generate { "Generate kit pieces and extract clusters" };
     juce::TextButton lock { "Lock selected clusters" }, discard { "Discard batch" };
-    juce::SparseSet<int> selectedRows;
 };
 
 DrumSamplerAudioProcessorEditor::DrumSamplerAudioProcessorEditor (DrumSamplerAudioProcessor& owner)
     : AudioProcessorEditor (&owner), samplerProcessor (owner)
 {
+    const auto storedState = juce::JSON::parse (samplerProcessor.getEditorStateJson());
+    const auto storedLocked = getProperty (storedState, "locked_clusters");
+    const auto storedPending = getProperty (storedState, "pending_clusters");
+    if (storedLocked.isArray()) lockedClusters = *storedLocked.getArray();
+    if (storedPending.isArray()) pendingClusters = *storedPending.getArray();
+    pendingStyleWords = stringProperty (storedState, "pending_style_words");
+    currentPresetName = stringProperty (storedState, "preset_name");
+    currentPresetPath = stringProperty (storedState, "preset_path");
+    const auto storedSeed = getProperty (storedState, "pending_seed");
+    const auto storedSteps = getProperty (storedState, "pending_steps");
+    if (! storedSeed.isVoid()) pendingSeed = storedSeed.toString().getIntValue();
+    if (! storedSteps.isVoid()) pendingSteps = storedSteps.toString().getIntValue();
+    const auto storedBusy = getProperty (storedState, "busy");
+    busy = ! storedBusy.isVoid() && storedBusy.toString().getIntValue() != 0;
+    currentOperation = stringProperty (storedState, "current_operation");
+    const auto storedArmed = getProperty (storedState, "sampler_was_armed");
+    samplerWasArmed = ! storedArmed.isVoid() && storedArmed.toString().getIntValue() != 0;
+    const auto storedClearAfterSave = getProperty (storedState, "clear_after_preset_save");
+    clearAfterPresetSave = ! storedClearAfterSave.isVoid()
+                        && storedClearAfterSave.toString().getIntValue() != 0;
+    const auto selectedRows = getProperty (storedState, "selected_pending_rows");
+    if (selectedRows.isArray())
+        for (const auto& row : *selectedRows.getArray())
+        {
+            const auto index = row.toString().getIntValue();
+            if (index >= 0 && index < pendingClusters.size())
+                selectedPendingRows.addRange (juce::Range<int> (index, index + 1));
+        }
+    if (busy)
+        statusMessage = currentOperation == "generate" ? "Generation is running in the background."
+                      : currentOperation == "lock" ? "Kit-piece expressions are being prepared in the background."
+                      : currentOperation == "preset_save" ? "Saving the sampler preset in the background."
+                      : "Loading the sampler preset in the background.";
+    else if (! pendingClusters.isEmpty())
+        statusMessage = "Restored " + juce::String (pendingClusters.size())
+                      + " prospective clusters. Choose pieces to audition or lock.";
+    else if (! lockedClusters.isEmpty())
+        statusMessage = "Restored kit with " + juce::String (lockedClusters.size()) + " locked pieces.";
+
     setSize (960, 680);
     setResizable (true, true);
     setResizeLimits (760, 640, 1400, 1100);
@@ -890,14 +959,27 @@ DrumSamplerAudioProcessorEditor::DrumSamplerAudioProcessorEditor (DrumSamplerAud
     tabs.addTab ("Manage Current Kit Pieces", juce::Colour (0xff293235), lockedPage, true);
     tabs.addTab ("Generate", juce::Colour (0xff293235), generationPage, true);
     addAndMakeVisible (tabs);
+    refreshPages();
     startTimerHz (30);
+    consumeWorkerOutput();
+    if (busy && ! samplerProcessor.isBackendProcessRunning() && ! backendResultReceived)
+    {
+        const auto clearWasPending = clearAfterPresetSave;
+        clearAfterPresetSave = false;
+        statusMessage = clearWasPending
+            ? "Preset save was interrupted; kit was not cleared."
+            : "The previous backend operation was interrupted before it returned a result.";
+        samplerProcessor.setArmed (samplerWasArmed);
+        setBusy (false, statusMessage);
+    }
 }
 
 DrumSamplerAudioProcessorEditor::~DrumSamplerAudioProcessorEditor()
 {
     stopTimer();
-    if (backendProcess.isRunning()) backendProcess.kill();
-    if (requestFile.existsAsFile()) requestFile.deleteFile();
+    storeEditorState();
+    if (busy && samplerWasArmed)
+        samplerProcessor.setArmed (true);
 }
 
 void DrumSamplerAudioProcessorEditor::paint (juce::Graphics& graphics)
@@ -1076,6 +1158,7 @@ void DrumSamplerAudioProcessorEditor::discardPending()
 {
     if (busy) return;
     pendingClusters.clear();
+    selectedPendingRows.clear();
     pendingStyleWords.clear();
     statusMessage = "Pending batch discarded. Locked clusters are unchanged.";
     appendConsole (statusMessage);
@@ -1165,6 +1248,12 @@ void DrumSamplerAudioProcessorEditor::deleteLocked (int row)
         }));
 }
 
+void DrumSamplerAudioProcessorEditor::addSelectedClusterToOtherKit (int row)
+{
+    if (busy || row < 0 || row >= lockedClusters.size()) return;
+    showPresetBrowser (row);
+}
+
 void DrumSamplerAudioProcessorEditor::clearKit()
 {
     if (busy || lockedClusters.isEmpty()) return;
@@ -1194,7 +1283,9 @@ void DrumSamplerAudioProcessorEditor::clearKitNow()
     clearAfterPresetSave = false;
     lockedClusters.clear();
     pendingClusters.clear();
+    selectedPendingRows.clear();
     pendingStyleWords.clear();
+    currentPresetPath.clear();
     samplerProcessor.replaceLockedClusters ({});
     samplerProcessor.resetPadSettings();
     statusMessage = "Kit cleared. The sampler is reset to an empty preset.";
@@ -1207,52 +1298,100 @@ void DrumSamplerAudioProcessorEditor::clearKitNow()
 void DrumSamplerAudioProcessorEditor::savePreset()
 {
     if (busy || lockedClusters.isEmpty()) return;
-    activeChooser = std::make_unique<juce::FileChooser> (
-        "Save drum sampler preset",
-        juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
-            .getChildFile ("drum_kit_preset.zip"), "*.zip");
+    const auto requestedName = currentPresetName.trim();
+    if (requestedName.isEmpty())
+    {
+        juce::AlertWindow::showMessageBoxAsync (
+            juce::AlertWindow::WarningIcon, "Name this kit", "Enter a kit name before saving.", "OK", this);
+        if (clearAfterPresetSave)
+        {
+            clearAfterPresetSave = false;
+            statusMessage = "Kit was not cleared because the preset has no name.";
+            refreshPages();
+        }
+        return;
+    }
+
+    const auto legalName = juce::File::createLegalFileName (requestedName).trim();
+    if (legalName.isEmpty()) return;
+    currentPresetName = legalName;
+    storeEditorState();
+    const auto folder = drumShedPresetDirectory();
+    if (! folder.createDirectory().wasOk())
+    {
+        juce::AlertWindow::showMessageBoxAsync (
+            juce::AlertWindow::WarningIcon, "Could not save kit",
+            "The Drum Shed kits folder could not be created.", "OK", this);
+        clearAfterPresetSave = false;
+        return;
+    }
+
+    const auto file = folder.getChildFile (legalName + ".zip");
+    if (! file.existsAsFile())
+    {
+        savePresetToFile (file);
+        return;
+    }
+
     juce::Component::SafePointer<DrumSamplerAudioProcessorEditor> safeThis (this);
-    activeChooser->launchAsync (juce::FileBrowserComponent::saveMode
-                                | juce::FileBrowserComponent::canSelectFiles
-                                | juce::FileBrowserComponent::warnAboutOverwriting,
-        [safeThis] (const juce::FileChooser& chooser)
+    juce::AlertWindow::showOkCancelBox (
+        juce::AlertWindow::WarningIcon, "Replace saved kit?",
+        "A kit named '" + legalName + "' already exists. Replace it?",
+        "Overwrite", "Cancel", this,
+        juce::ModalCallbackFunction::create ([safeThis, file] (int result)
         {
             if (safeThis == nullptr) return;
-            const auto file = chooser.getResult();
-            if (file.getFullPathName().isEmpty())
+            if (result == 1)
+                safeThis->savePresetToFile (file);
+            else if (safeThis->clearAfterPresetSave)
             {
-                if (safeThis->clearAfterPresetSave)
-                {
-                    safeThis->clearAfterPresetSave = false;
-                    safeThis->statusMessage = "Kit was not cleared because saving the preset was cancelled.";
-                    safeThis->refreshPages();
-                }
-                return;
+                safeThis->clearAfterPresetSave = false;
+                safeThis->statusMessage = "Kit was not cleared because saving was cancelled.";
+                safeThis->refreshPages();
             }
-            juce::Array<juce::var> clustersWithSettings;
-            for (int index = 0; index < safeThis->lockedClusters.size(); ++index)
-            {
-                auto cluster = safeThis->lockedClusters.getReference (index);
-                const auto settings = safeThis->samplerProcessor.getPadSettings (midiBaseNote + index);
-                cluster.getDynamicObject()->setProperty ("pad_settings", objectWith ({
-                    { "volume_db", settings.volumeDb }, { "attack", settings.attack },
-                    { "velocity_sensitivity", settings.velocitySensitivity },
-                    { "randomize_hits", settings.randomizeHits },
-                    { "receive_note_off", settings.receiveNoteOff },
-                    { "high_pass_enabled", settings.highPassEnabled },
-                    { "high_pass_frequency", settings.highPassFrequency },
-                    { "high_pass_q", settings.highPassQ },
-                    { "low_pass_enabled", settings.lowPassEnabled },
-                    { "low_pass_frequency", settings.lowPassFrequency },
-                    { "low_pass_q", settings.lowPassQ }
-                }));
-                clustersWithSettings.add (cluster);
-            }
-            safeThis->launchBackend (objectWith ({ { "operation", "preset_save" },
-                                                   { "clusters", juce::var (clustersWithSettings) },
-                                                   { "path", file.getFullPathName() } }),
-                                     "preset_save", true);
-        });
+        }));
+}
+
+void DrumSamplerAudioProcessorEditor::savePresetToFile (const juce::File& file)
+{
+    if (busy || lockedClusters.isEmpty()) return;
+    juce::Array<juce::var> clustersWithSettings;
+    for (int index = 0; index < lockedClusters.size(); ++index)
+        clustersWithSettings.add (clusterWithCurrentPadSettings (index));
+    launchBackend (objectWith ({ { "operation", "preset_save" },
+                                 { "clusters", juce::var (clustersWithSettings) },
+                                 { "path", file.getFullPathName() } }),
+                   "preset_save", true);
+}
+
+juce::var DrumSamplerAudioProcessorEditor::clusterWithCurrentPadSettings (int index) const
+{
+    if (index < 0 || index >= lockedClusters.size()) return {};
+    auto cluster = lockedClusters.getReference (index);
+    if (cluster.getDynamicObject() == nullptr) return {};
+    const auto settings = samplerProcessor.getPadSettings (midiBaseNote + index);
+    cluster.getDynamicObject()->setProperty ("pad_settings", objectWith ({
+        { "volume_db", settings.volumeDb }, { "attack", settings.attack },
+        { "velocity_sensitivity", settings.velocitySensitivity },
+        { "randomize_hits", settings.randomizeHits },
+        { "receive_note_off", settings.receiveNoteOff },
+        { "high_pass_enabled", settings.highPassEnabled },
+        { "high_pass_frequency", settings.highPassFrequency },
+        { "high_pass_q", settings.highPassQ },
+        { "low_pass_enabled", settings.lowPassEnabled },
+        { "low_pass_frequency", settings.lowPassFrequency },
+        { "low_pass_q", settings.lowPassQ }
+    }));
+    return cluster;
+}
+
+void DrumSamplerAudioProcessorEditor::appendClusterToPreset (int clusterIndex, const juce::File& file)
+{
+    if (busy || clusterIndex < 0 || clusterIndex >= lockedClusters.size() || ! file.existsAsFile()) return;
+    launchBackend (objectWith ({ { "operation", "preset_append_cluster" },
+                                 { "path", file.getFullPathName() },
+                                 { "cluster", clusterWithCurrentPadSettings (clusterIndex) } }),
+                   "preset_append_cluster", true);
 }
 
 void DrumSamplerAudioProcessorEditor::loadPreset()
@@ -1263,31 +1402,83 @@ void DrumSamplerAudioProcessorEditor::loadPreset()
         juce::Component::SafePointer<DrumSamplerAudioProcessorEditor> safeThis (this);
         juce::AlertWindow::showOkCancelBox (
             juce::AlertWindow::WarningIcon, "Replace locked kit?",
-            "Loading a preset replaces the current locked kit.", "Load preset", "Cancel", this,
+            "Loading a preset replaces the current locked kit.", "Choose kit", "Cancel", this,
             juce::ModalCallbackFunction::create ([safeThis] (int result)
             {
-                if (safeThis != nullptr && result == 1) safeThis->launchPresetLoadChooser();
+                if (safeThis != nullptr && result == 1) safeThis->showPresetBrowser();
             }));
         return;
     }
-    launchPresetLoadChooser();
+    showPresetBrowser();
 }
 
-void DrumSamplerAudioProcessorEditor::launchPresetLoadChooser()
+void DrumSamplerAudioProcessorEditor::showPresetBrowser (int clusterToAppend)
 {
-    activeChooser = std::make_unique<juce::FileChooser> ("Load drum sampler preset", juce::File(), "*.zip");
+    const auto folder = drumShedPresetDirectory();
+    juce::Array<juce::File> foundFiles;
+    if (folder.isDirectory())
+        folder.findChildFiles (foundFiles, juce::File::findFiles, false, "*.zip");
+
+    std::vector<juce::File> files;
+    files.reserve (static_cast<size_t> (foundFiles.size()));
+    for (const auto& file : foundFiles)
+    {
+        if (clusterToAppend >= 0 && currentPresetPath.isNotEmpty()
+            && file.getFullPathName() == currentPresetPath)
+            continue;
+        files.push_back (file);
+    }
+    std::sort (files.begin(), files.end(), [] (const juce::File& left, const juce::File& right)
+    {
+        return left.getFileName().compareIgnoreCase (right.getFileName()) < 0;
+    });
+    if (files.empty())
+    {
+        juce::AlertWindow::showMessageBoxAsync (
+            juce::AlertWindow::NoIcon,
+            clusterToAppend < 0 ? "No saved kits" : "No other saved kits",
+            clusterToAppend < 0 ? "No saved kits were found in the Drum Shed kits folder."
+                                : "No other saved kits were found in the Drum Shed kits folder.",
+            "OK", this);
+        return;
+    }
+
+    juce::StringArray names;
+    for (const auto& file : files) names.add (file.getFileNameWithoutExtension());
+    activeAlert = std::make_unique<juce::AlertWindow> (
+        clusterToAppend < 0 ? "Load a saved kit" : "Add to another kit",
+        clusterToAppend < 0 ? "Choose a kit to load:" : "Choose the target kit:",
+        juce::AlertWindow::NoIcon);
+    activeAlert->addComboBox ("preset", names, "Saved kits");
+    if (auto* combo = activeAlert->getComboBoxComponent ("preset")) combo->setSelectedId (1);
+    activeAlert->addButton (clusterToAppend < 0 ? "Load" : "Add piece", 1,
+                            juce::KeyPress (juce::KeyPress::returnKey));
+    activeAlert->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     juce::Component::SafePointer<DrumSamplerAudioProcessorEditor> safeThis (this);
-    activeChooser->launchAsync (juce::FileBrowserComponent::openMode
-                                | juce::FileBrowserComponent::canSelectFiles,
-        [safeThis] (const juce::FileChooser& chooser)
+    activeAlert->enterModalState (true, juce::ModalCallbackFunction::create (
+        [safeThis, files, clusterToAppend] (int result)
         {
-            if (safeThis == nullptr) return;
-            const auto file = chooser.getResult();
-            if (! file.existsAsFile()) return;
-            safeThis->launchBackend (objectWith ({ { "operation", "preset_load" },
-                                                   { "path", file.getFullPathName() } }),
-                                     "preset_load", true);
-        });
+            if (safeThis == nullptr || safeThis->activeAlert == nullptr) return;
+            juce::File selectedFile;
+            auto* combo = safeThis->activeAlert->getComboBoxComponent ("preset");
+            if (result == 1 && combo != nullptr)
+            {
+                const auto selectedIndex = combo->getSelectedId() - 1;
+                if (selectedIndex >= 0 && selectedIndex < static_cast<int> (files.size()))
+                    selectedFile = files[static_cast<size_t> (selectedIndex)];
+            }
+
+            safeThis->activeAlert.reset();
+            if (selectedFile.existsAsFile())
+            {
+                if (clusterToAppend >= 0)
+                    safeThis->appendClusterToPreset (clusterToAppend, selectedFile);
+                else
+                    safeThis->launchBackend (objectWith ({ { "operation", "preset_load" },
+                                                           { "path", selectedFile.getFullPathName() } }),
+                                             "preset_load", true);
+            }
+        }));
 }
 
 void DrumSamplerAudioProcessorEditor::launchBackend (juce::var request,
@@ -1299,14 +1490,14 @@ void DrumSamplerAudioProcessorEditor::launchBackend (juce::var request,
     if (suspendSampler) samplerProcessor.setArmed (false);
     currentOperation = operation;
     backendResultReceived = false;
-    backendOutputBuffer.clear();
     setBusy (true, operation == "generate" ? "Generating requested kit-piece loops and extracting clusters..."
                   : operation == "lock" ? "Generating soft and loud expressions for the selected clusters..."
                   : operation == "preset_save" ? "Saving sampler preset..."
+                  : operation == "preset_append_cluster" ? "Adding the kit piece to the selected kit..."
                   : "Loading sampler preset...");
 
     const auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory);
-    requestFile = tempDir.getNonexistentChildFile ("drum_sampler_request", ".json", false);
+    const auto requestFile = tempDir.getNonexistentChildFile ("drum_sampler_request", ".json", false);
     if (! requestFile.replaceWithText (juce::JSON::toString (request, true)))
     {
         appendConsole ("Could not write backend request file.");
@@ -1324,7 +1515,7 @@ void DrumSamplerAudioProcessorEditor::launchBackend (juce::var request,
     args.add (DRUM_SAMPLER_BACKEND_PATH);
     args.add ("--request");
     args.add (requestFile.getFullPathName());
-    if (! backendProcess.start (args, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+    if (! samplerProcessor.startBackendProcess (args, requestFile))
     {
         appendConsole ("Could not launch the Python backend. Check the paths in the build instructions.");
         const auto clearWasPending = clearAfterPresetSave;
@@ -1333,7 +1524,7 @@ void DrumSamplerAudioProcessorEditor::launchBackend (juce::var request,
             ? "Preset save could not start; kit was not cleared."
             : "Could not launch the Python backend.");
         samplerProcessor.setArmed (samplerWasArmed);
-        requestFile.deleteFile();
+        if (requestFile.existsAsFile()) requestFile.deleteFile();
         return;
     }
     appendConsole ("Started Python backend operation: " + operation);
@@ -1341,20 +1532,8 @@ void DrumSamplerAudioProcessorEditor::launchBackend (juce::var request,
 
 void DrumSamplerAudioProcessorEditor::consumeWorkerOutput()
 {
-    char bytes[8192];
-    int count = 0;
-    while ((count = backendProcess.readProcessOutput (bytes, static_cast<int> (sizeof (bytes)))) > 0)
-    {
-        backendOutputBuffer += juce::String::fromUTF8 (bytes, count);
-        for (;;)
-        {
-            const auto newline = backendOutputBuffer.indexOfChar ('\n');
-            if (newline < 0) break;
-            const auto line = backendOutputBuffer.substring (0, newline).trim();
-            backendOutputBuffer = backendOutputBuffer.substring (newline + 1);
-            if (line.isNotEmpty()) handleBackendMessage (line);
-        }
-    }
+    for (const auto& line : samplerProcessor.collectBackendMessages())
+        handleBackendMessage (line);
 }
 
 void DrumSamplerAudioProcessorEditor::handleBackendMessage (const juce::String& line)
@@ -1397,6 +1576,7 @@ void DrumSamplerAudioProcessorEditor::handleBackendMessage (const juce::String& 
     {
         const auto clusters = getProperty (payload, "clusters");
         pendingClusters.clear();
+        selectedPendingRows.clear();
         if (clusters.isArray())
         {
             pendingClusters = *clusters.getArray();
@@ -1435,6 +1615,7 @@ void DrumSamplerAudioProcessorEditor::handleBackendMessage (const juce::String& 
             lockedClusters = std::move (combined);
             samplerProcessor.replaceLockedClusters (std::move (runtime));
             pendingClusters.clear();
+            selectedPendingRows.clear();
             pendingStyleWords.clear();
             statusMessage = "Locked the selection. The sampler is armed with "
                           + juce::String (lockedClusters.size()) + " clusters.";
@@ -1456,9 +1637,20 @@ void DrumSamplerAudioProcessorEditor::handleBackendMessage (const juce::String& 
         else
         {
             statusMessage = "Sampler preset saved: " + stringProperty (payload, "path");
+            currentPresetPath = stringProperty (payload, "path");
             appendConsole (statusMessage);
             samplerProcessor.setArmed (samplerWasArmed);
         }
+    }
+    else if (operation == "preset_append_cluster")
+    {
+        const auto targetPath = juce::File (stringProperty (payload, "path"));
+        const auto pieceName = stringProperty (payload, "cluster_name", "kit piece");
+        const auto midiNote = property (payload, "midi_note").toString().getIntValue();
+        statusMessage = "Added '" + pieceName + "' to " + targetPath.getFileNameWithoutExtension()
+                      + " at MIDI note " + juce::String (midiNote) + ".";
+        appendConsole (statusMessage);
+        samplerProcessor.setArmed (samplerWasArmed);
     }
     else if (operation == "preset_load")
     {
@@ -1477,6 +1669,7 @@ void DrumSamplerAudioProcessorEditor::handleBackendMessage (const juce::String& 
             {
                 lockedClusters = *clusters.getArray();
                 pendingClusters.clear();
+                selectedPendingRows.clear();
                 pendingStyleWords.clear();
                 samplerProcessor.resetPadSettings();
                 for (int index = 0; index < lockedClusters.size(); ++index)
@@ -1520,6 +1713,12 @@ void DrumSamplerAudioProcessorEditor::handleBackendMessage (const juce::String& 
                     samplerProcessor.setPadSettings (midiBaseNote + index, settings);
                 }
                 samplerProcessor.replaceLockedClusters (std::move (runtime));
+                const auto loadedPath = stringProperty (payload, "path");
+                if (loadedPath.isNotEmpty())
+                {
+                    currentPresetName = juce::File (loadedPath).getFileNameWithoutExtension();
+                    currentPresetPath = loadedPath;
+                }
                 statusMessage = "Loaded preset with " + juce::String (lockedClusters.size()) + " clusters.";
                 appendConsole (statusMessage);
             }
@@ -1601,39 +1800,74 @@ void DrumSamplerAudioProcessorEditor::applyLockedClusters (const juce::Array<juc
 
 void DrumSamplerAudioProcessorEditor::refreshPages()
 {
+    storeEditorState();
     globalStatus.setText (statusMessage, juce::dontSendNotification);
     if (samplerPage != nullptr) samplerPage->refresh();
     if (lockedPage != nullptr) lockedPage->refresh();
     if (generationPage != nullptr) generationPage->refresh();
 }
 
+void DrumSamplerAudioProcessorEditor::setPresetName (const juce::String& name)
+{
+    if (currentPresetName == name) return;
+    currentPresetName = name;
+    storeEditorState();
+}
+
+void DrumSamplerAudioProcessorEditor::togglePendingRowSelection (int row)
+{
+    if (busy || row < 0 || row >= pendingClusters.size()) return;
+    if (selectedPendingRows.contains (row))
+        selectedPendingRows.removeRange (juce::Range<int> (row, row + 1));
+    else
+        selectedPendingRows.addRange (juce::Range<int> (row, row + 1));
+    storeEditorState();
+}
+
+void DrumSamplerAudioProcessorEditor::clearPendingSelection()
+{
+    if (selectedPendingRows.isEmpty()) return;
+    selectedPendingRows.clear();
+    storeEditorState();
+}
+
+void DrumSamplerAudioProcessorEditor::storeEditorState()
+{
+    juce::Array<juce::var> selectedRows;
+    for (int index = 0; index < selectedPendingRows.size(); ++index)
+        selectedRows.add (selectedPendingRows[index]);
+    const auto state = objectWith ({
+        { "locked_clusters", juce::var (lockedClusters) },
+        { "pending_clusters", juce::var (pendingClusters) },
+        { "pending_style_words", pendingStyleWords },
+        { "pending_seed", pendingSeed },
+        { "pending_steps", pendingSteps },
+        { "selected_pending_rows", juce::var (selectedRows) },
+        { "preset_name", currentPresetName },
+        { "preset_path", currentPresetPath },
+        { "busy", busy ? 1 : 0 },
+        { "current_operation", currentOperation },
+        { "sampler_was_armed", samplerWasArmed ? 1 : 0 },
+        { "clear_after_preset_save", clearAfterPresetSave ? 1 : 0 }
+    });
+    samplerProcessor.setEditorStateJson (juce::JSON::toString (state, false));
+}
+
 void DrumSamplerAudioProcessorEditor::timerCallback()
 {
-    if (backendProcess.isRunning() || requestFile.existsAsFile())
+    consumeWorkerOutput();
+    const auto workerRunning = samplerProcessor.isBackendProcessRunning();
+    consumeWorkerOutput();
+    if (busy && ! workerRunning && ! backendResultReceived)
     {
-        consumeWorkerOutput();
-        if (! backendProcess.isRunning())
-        {
-            consumeWorkerOutput();
-            if (! backendOutputBuffer.trim().isEmpty())
-            {
-                handleBackendMessage (backendOutputBuffer.trim());
-                backendOutputBuffer.clear();
-            }
-            if (busy && ! backendResultReceived)
-            {
-                appendConsole ("Python backend exited without a result (exit code "
-                               + juce::String (backendProcess.getExitCode()) + ").");
-                const auto clearWasPending = clearAfterPresetSave;
-                clearAfterPresetSave = false;
-                statusMessage = clearWasPending
-                    ? "Preset save failed; kit was not cleared. See the console output."
-                    : "Backend operation failed. See the console output.";
-                samplerProcessor.setArmed (samplerWasArmed);
-                setBusy (false, statusMessage);
-            }
-            if (requestFile.existsAsFile()) requestFile.deleteFile();
-        }
+        appendConsole ("Python backend exited without a result.");
+        const auto clearWasPending = clearAfterPresetSave;
+        clearAfterPresetSave = false;
+        statusMessage = clearWasPending
+            ? "Preset save failed; kit was not cleared. See the console output."
+            : "Backend operation failed. See the console output.";
+        samplerProcessor.setArmed (samplerWasArmed);
+        setBusy (false, statusMessage);
     }
     if (samplerPage != nullptr) samplerPage->refresh();
 }

@@ -18,6 +18,15 @@ scripts/                 setup and model-cache commands
 output/                  generated loops, hits, manifests, and UI runs (ignored)
 ```
 
+The plugin stores named kits and generated audio under
+`~/Library/Application Support/Wesley Studios/Drum Shed/`. Saved kits are in
+`Kits/`; generated files used by in-progress batches are in `Output/`. Plugin
+instances also serialize locked kit audio, per-pad DSP settings, and pending
+cluster selections into the host project state, so the kit remains available
+when the editor is closed or Logic is reopened. Generation workers belong to
+the plugin processor and keep running if the editor window is closed while
+Logic stays open.
+
 The Stable Audio checkout is pinned to commit `4007b6f2987bcb760626c2b4ae3e3541753984e9`.
 DrumShed-specific CLI changes are stored in
 `patches/stable-audio-3/local-overrides.patch`; the submodule's Git ignore rules

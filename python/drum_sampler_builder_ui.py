@@ -220,8 +220,10 @@ MLX_DIR = SA3_PROJECT / "optimized" / "mlx"
 MODEL_PYTHON = Path(os.environ.get(
     "DRUMSHED_MLX_PYTHON", str(MLX_DIR / ".venv" / "bin" / "python")
 )).expanduser()
+DEFAULT_APP_SUPPORT = (Path.home() / "Library" / "Application Support"
+                       / "Wesley Studios" / "Drum Shed")
 OUTPUT_ROOT = Path(os.environ.get(
-    "DRUMSHED_OUTPUT_DIR", str(DRUMSHED_ROOT / "output" / "ui_runs")
+    "DRUMSHED_OUTPUT_DIR", str(DEFAULT_APP_SUPPORT / "Output")
 )).expanduser()
 
 

@@ -5,6 +5,48 @@ namespace
 {
 constexpr int midiBaseNote = 36;
 constexpr double sourceSampleRate = 44100.0;
+constexpr int stateMagic = 0x44534844;
+constexpr int stateVersion = 2;
+constexpr int maxStateClusters = 128 - midiBaseNote;
+constexpr int maxStateHitsPerCluster = 64;
+constexpr int maxStateAudioFrames = 44100 * 60;
+constexpr int maxStoredBackendMessages = 4096;
+
+void writeAudioVersion (juce::OutputStream& stream, const DrumAudioVersion& version)
+{
+    const auto frameCount = static_cast<int> (juce::jmax (version.left.size(), version.right.size()));
+    stream.writeInt (frameCount);
+    if (frameCount == 0) return;
+
+    std::vector<float> interleaved (static_cast<size_t> (frameCount) * 2, 0.0f);
+    for (int frame = 0; frame < frameCount; ++frame)
+    {
+        const auto index = static_cast<size_t> (frame);
+        if (index < version.left.size()) interleaved[index * 2] = version.left[index];
+        if (index < version.right.size()) interleaved[index * 2 + 1] = version.right[index];
+    }
+    stream.write (interleaved.data(), interleaved.size() * sizeof (float));
+}
+
+bool readAudioVersion (juce::InputStream& stream, DrumAudioVersion& version)
+{
+    const auto frameCount = stream.readInt();
+    if (frameCount < 0 || frameCount > maxStateAudioFrames) return false;
+    version.left.resize (static_cast<size_t> (frameCount));
+    version.right.resize (static_cast<size_t> (frameCount));
+    if (frameCount == 0) return true;
+
+    std::vector<float> interleaved (static_cast<size_t> (frameCount) * 2);
+    const auto bytes = interleaved.size() * sizeof (float);
+    if (stream.read (interleaved.data(), bytes) != static_cast<int> (bytes)) return false;
+    for (int frame = 0; frame < frameCount; ++frame)
+    {
+        const auto index = static_cast<size_t> (frame);
+        version.left[index] = interleaved[index * 2];
+        version.right[index] = interleaved[index * 2 + 1];
+    }
+    return true;
+}
 
 int peakLocation (const DrumAudioVersion& audio)
 {
@@ -53,6 +95,249 @@ DrumSamplerAudioProcessor::DrumSamplerAudioProcessor()
     for (auto& value : pendingUiOff) value.store (0);
     for (auto& value : padStates) value.store (0);
     for (auto& settings : padSettings) recalculateFilterCoefficients (settings);
+}
+
+DrumSamplerAudioProcessor::~DrumSamplerAudioProcessor()
+{
+    stopTimer();
+    if (backendProcess.isRunning()) backendProcess.kill();
+    if (backendRequestFile.existsAsFile()) backendRequestFile.deleteFile();
+}
+
+void DrumSamplerAudioProcessor::getStateInformation (juce::MemoryBlock& destinationData)
+{
+    std::vector<DrumCluster> clusters;
+    std::array<DrumPadSettings, 128 - 36> settings {};
+    juce::String stateJson;
+    juce::StringArray queuedBackendMessages;
+    {
+        const std::scoped_lock lock (audioMutex);
+        clusters = lockedClusters;
+        settings = padSettings;
+        stateJson = editorStateJson;
+    }
+    {
+        const std::scoped_lock lock (backendMutex);
+        queuedBackendMessages = backendMessages;
+    }
+
+    juce::MemoryOutputStream uncompressed;
+    uncompressed.writeInt (stateMagic);
+    uncompressed.writeInt (stateVersion);
+    uncompressed.writeInt (static_cast<int> (clusters.size()));
+    for (const auto& cluster : clusters)
+    {
+        uncompressed.writeString (cluster.uid);
+        uncompressed.writeString (cluster.name);
+        uncompressed.writeString (cluster.piece);
+        uncompressed.writeString (cluster.sourceClusterId);
+        uncompressed.writeString (cluster.sourceRunDir);
+        uncompressed.writeInt (cluster.clusterSize);
+        uncompressed.writeInt (static_cast<int> (cluster.bank.size()));
+        for (const auto& hit : cluster.bank)
+        {
+            uncompressed.writeInt (hit.memberIndex);
+            uncompressed.writeInt (hit.sourceHitIndex);
+            writeAudioVersion (uncompressed, hit.original);
+            writeAudioVersion (uncompressed, hit.soft);
+            writeAudioVersion (uncompressed, hit.loud);
+        }
+    }
+
+    for (const auto& item : settings)
+    {
+        uncompressed.writeFloat (item.volumeDb);
+        uncompressed.writeFloat (item.attack);
+        uncompressed.writeFloat (item.velocitySensitivity);
+        uncompressed.writeBool (item.randomizeHits);
+        uncompressed.writeBool (item.receiveNoteOff);
+        uncompressed.writeBool (item.highPassEnabled);
+        uncompressed.writeFloat (item.highPassFrequency);
+        uncompressed.writeFloat (item.highPassQ);
+        uncompressed.writeBool (item.lowPassEnabled);
+        uncompressed.writeFloat (item.lowPassFrequency);
+        uncompressed.writeFloat (item.lowPassQ);
+    }
+    uncompressed.writeString (stateJson);
+    uncompressed.writeInt (queuedBackendMessages.size());
+    for (const auto& message : queuedBackendMessages)
+        uncompressed.writeString (message);
+
+    juce::MemoryOutputStream compressed;
+    {
+        juce::GZIPCompressorOutputStream compressor (compressed, 3);
+        compressor.write (uncompressed.getData(), uncompressed.getDataSize());
+        compressor.flush();
+    }
+    destinationData.reset();
+    destinationData.append (compressed.getData(), compressed.getDataSize());
+}
+
+void DrumSamplerAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    if (data == nullptr || sizeInBytes <= 0) return;
+
+    juce::MemoryInputStream compressed (data, static_cast<size_t> (sizeInBytes), false);
+    juce::GZIPDecompressorInputStream input (compressed);
+    if (input.readInt() != stateMagic || input.readInt() != stateVersion) return;
+
+    const auto clusterCount = input.readInt();
+    if (clusterCount < 0 || clusterCount > maxStateClusters) return;
+    std::vector<DrumCluster> restoredClusters;
+    restoredClusters.reserve (static_cast<size_t> (clusterCount));
+    for (int clusterIndex = 0; clusterIndex < clusterCount; ++clusterIndex)
+    {
+        DrumCluster cluster;
+        cluster.uid = input.readString();
+        cluster.name = input.readString();
+        cluster.piece = input.readString();
+        cluster.sourceClusterId = input.readString();
+        cluster.sourceRunDir = input.readString();
+        cluster.clusterSize = input.readInt();
+        const auto hitCount = input.readInt();
+        if (hitCount <= 0 || hitCount > maxStateHitsPerCluster) return;
+        cluster.bank.reserve (static_cast<size_t> (hitCount));
+        for (int hitIndex = 0; hitIndex < hitCount; ++hitIndex)
+        {
+            DrumHit hit;
+            hit.memberIndex = input.readInt();
+            hit.sourceHitIndex = input.readInt();
+            if (! readAudioVersion (input, hit.original)
+                || ! readAudioVersion (input, hit.soft)
+                || ! readAudioVersion (input, hit.loud))
+                return;
+            cluster.bank.push_back (std::move (hit));
+        }
+        alignDrumClusterPeaks (cluster.bank);
+        restoredClusters.push_back (std::move (cluster));
+    }
+
+    std::array<DrumPadSettings, 128 - 36> restoredSettings {};
+    for (auto& item : restoredSettings)
+    {
+        item.volumeDb = input.readFloat();
+        item.attack = input.readFloat();
+        item.velocitySensitivity = input.readFloat();
+        item.randomizeHits = input.readBool();
+        item.receiveNoteOff = input.readBool();
+        item.highPassEnabled = input.readBool();
+        item.highPassFrequency = input.readFloat();
+        item.highPassQ = input.readFloat();
+        item.lowPassEnabled = input.readBool();
+        item.lowPassFrequency = input.readFloat();
+        item.lowPassQ = input.readFloat();
+    }
+    const auto restoredEditorState = input.readString();
+    const auto messageCount = input.readInt();
+    if (messageCount < 0 || messageCount > maxStoredBackendMessages) return;
+    juce::StringArray restoredBackendMessages;
+    for (int index = 0; index < messageCount; ++index)
+        restoredBackendMessages.add (input.readString());
+
+    {
+        const std::scoped_lock lock (audioMutex);
+        lockedClusters = std::move (restoredClusters);
+        padSettings = restoredSettings;
+        for (auto& item : padSettings) recalculateFilterCoefficients (item);
+        editorStateJson = restoredEditorState;
+        for (auto& voice : voices) voice = {};
+        previewHits.clear();
+        nextPreviewHit = 0;
+        previewDelaySamples = 0;
+        for (auto& state : padStates) state.store (0);
+        armed.store (! lockedClusters.empty());
+    }
+    {
+        const std::scoped_lock lock (backendMutex);
+        backendMessages = std::move (restoredBackendMessages);
+        backendOutputBuffer.clear();
+        backendRequestFile = juce::File();
+    }
+}
+
+void DrumSamplerAudioProcessor::setEditorStateJson (const juce::String& json)
+{
+    const std::scoped_lock lock (audioMutex);
+    editorStateJson = json;
+}
+
+juce::String DrumSamplerAudioProcessor::getEditorStateJson() const
+{
+    const std::scoped_lock lock (audioMutex);
+    return editorStateJson;
+}
+
+bool DrumSamplerAudioProcessor::startBackendProcess (const juce::StringArray& arguments,
+                                                      const juce::File& requestFile)
+{
+    if (backendProcess.isRunning()) return false;
+    backendRequestFile = requestFile;
+    if (! backendProcess.start (arguments, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+    {
+        if (backendRequestFile.existsAsFile()) backendRequestFile.deleteFile();
+        backendRequestFile = juce::File();
+        return false;
+    }
+    startTimerHz (20);
+    return true;
+}
+
+juce::StringArray DrumSamplerAudioProcessor::collectBackendMessages()
+{
+    pumpBackendProcess();
+    const std::scoped_lock lock (backendMutex);
+    auto messages = backendMessages;
+    backendMessages.clear();
+    return messages;
+}
+
+bool DrumSamplerAudioProcessor::isBackendProcessRunning()
+{
+    pumpBackendProcess();
+    return backendProcess.isRunning();
+}
+
+void DrumSamplerAudioProcessor::timerCallback()
+{
+    pumpBackendProcess();
+}
+
+void DrumSamplerAudioProcessor::pumpBackendProcess()
+{
+    juce::StringArray completedLines;
+    char bytes[8192];
+    int count = 0;
+    while ((count = backendProcess.readProcessOutput (bytes, static_cast<int> (sizeof (bytes)))) > 0)
+    {
+        backendOutputBuffer += juce::String::fromUTF8 (bytes, count);
+        for (;;)
+        {
+            const auto newline = backendOutputBuffer.indexOfChar ('\n');
+            if (newline < 0) break;
+            const auto line = backendOutputBuffer.substring (0, newline).trim();
+            backendOutputBuffer = backendOutputBuffer.substring (newline + 1);
+            if (line.isNotEmpty()) completedLines.add (line);
+        }
+    }
+
+    const auto stillRunning = backendProcess.isRunning();
+    if (! stillRunning)
+    {
+        const auto trailing = backendOutputBuffer.trim();
+        if (trailing.isNotEmpty()) completedLines.add (trailing);
+        backendOutputBuffer.clear();
+        if (backendRequestFile.existsAsFile()) backendRequestFile.deleteFile();
+        backendRequestFile = juce::File();
+        stopTimer();
+    }
+
+    if (! completedLines.isEmpty())
+    {
+        const std::scoped_lock lock (backendMutex);
+        for (const auto& line : completedLines) backendMessages.add (line);
+        if (backendMessages.size() > maxStoredBackendMessages)
+            backendMessages.removeRange (0, backendMessages.size() - maxStoredBackendMessages);
+    }
 }
 
 void DrumSamplerAudioProcessor::prepareToPlay (double sampleRate, int)

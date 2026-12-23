@@ -15,8 +15,14 @@ public:
 
     const juce::Array<juce::var>& getPendingClusters() const { return pendingClusters; }
     const juce::Array<juce::var>& getLockedClusters() const { return lockedClusters; }
+    const juce::SparseSet<int>& getSelectedPendingRows() const { return selectedPendingRows; }
+    bool isPendingRowSelected (int row) const { return selectedPendingRows.contains (row); }
+    const juce::String& getPresetName() const { return currentPresetName; }
     juce::String pendingRowText (int row) const;
     juce::String lockedRowText (int row) const;
+    void setPresetName (const juce::String&);
+    void togglePendingRowSelection (int row);
+    void clearPendingSelection();
     void requestGenerate (const juce::String& style, const juce::String& pieces,
                           int bars, int bpm, int seed, int steps);
     void requestLockSelected (const juce::SparseSet<int>& rows);
@@ -26,6 +32,7 @@ public:
     void renameLocked (int row);
     void moveLocked (int row, int direction);
     void deleteLocked (int row);
+    void addSelectedClusterToOtherKit (int row);
     void clearKit();
     void savePreset();
     void loadPreset();
@@ -46,7 +53,11 @@ private:
     void setBusy (bool shouldBeBusy, const juce::String& message);
     void appendConsole (const juce::String& message);
     void applyLockedClusters (const juce::Array<juce::var>& clusters);
-    void launchPresetLoadChooser();
+    void savePresetToFile (const juce::File& file);
+    void showPresetBrowser (int clusterToAppend = -1);
+    void appendClusterToPreset (int clusterIndex, const juce::File& file);
+    juce::var clusterWithCurrentPadSettings (int index) const;
+    void storeEditorState();
     void clearKitNow();
     bool buildProcessorClusters (const juce::Array<juce::var>& source,
                                  std::vector<DrumCluster>& result, juce::String& error);
@@ -64,13 +75,12 @@ private:
     GenerationPage* generationPage = nullptr;
     juce::Array<juce::var> pendingClusters;
     juce::Array<juce::var> lockedClusters;
-    juce::ChildProcess backendProcess;
-    juce::File requestFile;
-    std::unique_ptr<juce::FileChooser> activeChooser;
+    juce::SparseSet<int> selectedPendingRows;
     std::unique_ptr<juce::AlertWindow> activeAlert;
-    juce::String backendOutputBuffer;
     juce::String currentOperation;
     juce::String pendingStyleWords;
+    juce::String currentPresetName;
+    juce::String currentPresetPath;
     int pendingSeed = 1235;
     int pendingSteps = 8;
     juce::String statusMessage { "Load a preset or generate and lock clusters to arm the sampler." };

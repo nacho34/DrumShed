@@ -60,10 +60,12 @@ struct DrumCluster
     std::vector<DrumHit> bank;
 };
 
-class DrumSamplerAudioProcessor final : public juce::AudioProcessor
+class DrumSamplerAudioProcessor final : public juce::AudioProcessor,
+                                        private juce::Timer
 {
 public:
     DrumSamplerAudioProcessor();
+    ~DrumSamplerAudioProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
@@ -82,8 +84,8 @@ public:
     void setCurrentProgram (int) override {}
     const juce::String getProgramName (int) override { return {}; }
     void changeProgramName (int, const juce::String&) override {}
-    void getStateInformation (juce::MemoryBlock&) override {}
-    void setStateInformation (const void*, int) override {}
+    void getStateInformation (juce::MemoryBlock&) override;
+    void setStateInformation (const void*, int) override;
 
     void replaceLockedClusters (std::vector<DrumCluster> clusters);
     void triggerPadFromUi (int note, int velocity = 100);
@@ -96,6 +98,11 @@ public:
     void setArmed (bool shouldArm) { armed.store (shouldArm); }
     void setPreviewHits (std::vector<DrumHit> hits);
     void clearPreview();
+    void setEditorStateJson (const juce::String& json);
+    juce::String getEditorStateJson() const;
+    bool startBackendProcess (const juce::StringArray& arguments, const juce::File& requestFile);
+    juce::StringArray collectBackendMessages();
+    bool isBackendProcessRunning();
 
 private:
     struct BiquadState
@@ -122,6 +129,8 @@ private:
 
     void noteOn (int note, int velocity);
     void noteOff (int note);
+    void timerCallback() override;
+    void pumpBackendProcess();
     void renderRange (juce::AudioBuffer<float>& output, int start, int end);
     void launchPreviewIfReady();
     static float sampleVersion (const DrumAudioVersion& audio, double position, int channel);
@@ -137,6 +146,12 @@ private:
     std::array<std::atomic<int>, 128> pendingUiOff {};
     std::array<std::atomic<int>, 16> padStates {};
     std::array<DrumPadSettings, 128 - 36> padSettings {};
+    juce::String editorStateJson;
+    juce::ChildProcess backendProcess;
+    juce::File backendRequestFile;
+    juce::String backendOutputBuffer;
+    juce::StringArray backendMessages;
+    mutable std::mutex backendMutex;
     std::atomic<bool> armed { false };
     std::uint32_t randomState = 0x9e3779b9u;
     double hostSampleRate = 44100.0;
