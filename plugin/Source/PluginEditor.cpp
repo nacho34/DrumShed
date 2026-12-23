@@ -64,19 +64,58 @@ class ClusterRows final : public juce::ListBoxModel
 public:
     std::function<int()> rowCount;
     std::function<juce::String(int)> rowText;
-    std::function<void(int)> doubleClick;
+    std::function<bool(int)> rowIsChecked;
+    std::function<void(int, int)> rowClicked;
     std::function<void()> selectionChanged;
+    bool showPlayButton = false;
 
     int getNumRows() override { return rowCount ? rowCount() : 0; }
 
     void paintListBoxItem (int row, juce::Graphics& graphics, int width, int height,
                            bool selected) override
     {
-        graphics.fillAll (selected ? juce::Colour (0xff315c57) : juce::Colour (0xff242a2c));
-        graphics.setColour (selected ? juce::Colours::white : juce::Colour (0xffd5dddd));
+        const auto checked = rowIsChecked ? rowIsChecked (row) : selected;
+        const auto hasCheckbox = static_cast<bool> (rowIsChecked);
+        const auto rowBounds = juce::Rectangle<int> (0, 0, width, height);
+        graphics.fillAll (checked ? juce::Colour (0xff315c57) : juce::Colour (0xff242a2c));
+
+        auto textBounds = rowBounds.reduced (10, 0);
+        if (hasCheckbox)
+        {
+            auto checkbox = juce::Rectangle<int> (10, (height - 17) / 2, 17, 17);
+            graphics.setColour (checked ? juce::Colour (0xff70c2ae) : juce::Colour (0xff465356));
+            graphics.fillRoundedRectangle (checkbox.toFloat(), 3.0f);
+            graphics.setColour (checked ? juce::Colour (0xff15312c) : juce::Colour (0xffaab9b6));
+            graphics.drawRoundedRectangle (checkbox.toFloat(), 3.0f, 1.2f);
+            if (checked)
+            {
+                juce::Path tick;
+                tick.startNewSubPath (checkbox.getX() + 4.0f, checkbox.getCentreY());
+                tick.lineTo (checkbox.getX() + 7.0f, checkbox.getBottom() - 4.0f);
+                tick.lineTo (checkbox.getRight() - 3.0f, checkbox.getY() + 4.0f);
+                graphics.setColour (juce::Colour (0xff15312c));
+                graphics.strokePath (tick, juce::PathStrokeType (2.0f));
+            }
+            textBounds.setX (36);
+        }
+        textBounds.setRight (width - (showPlayButton ? 42 : 10));
+        graphics.setColour (checked ? juce::Colours::white : juce::Colour (0xffd5dddd));
         graphics.setFont (juce::Font (juce::FontOptions (14.0f)));
         graphics.drawText (rowText ? rowText (row) : juce::String(),
-                           10, 0, width - 20, height, juce::Justification::centredLeft, true);
+                           textBounds, juce::Justification::centredLeft, true);
+
+        if (showPlayButton)
+        {
+            const auto playBounds = juce::Rectangle<int> (width - 34, 5, 28, height - 10);
+            graphics.setColour (juce::Colour (0xff425153));
+            graphics.fillRoundedRectangle (playBounds.toFloat(), 5.0f);
+            graphics.setColour (juce::Colour (0xffe5eceb));
+            juce::Path playIcon;
+            playIcon.addTriangle (playBounds.getX() + 10.0f, playBounds.getY() + 6.0f,
+                                  playBounds.getX() + 10.0f, playBounds.getBottom() - 6.0f,
+                                  playBounds.getRight() - 6.0f, playBounds.getCentreY());
+            graphics.fillPath (playIcon);
+        }
     }
 
     void selectedRowsChanged (int) override
@@ -84,9 +123,9 @@ public:
         if (selectionChanged) selectionChanged();
     }
 
-    void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override
+    void listBoxItemClicked (int row, const juce::MouseEvent& event) override
     {
-        if (doubleClick) doubleClick (row);
+        if (rowClicked) rowClicked (row, event.getPosition().x);
     }
 };
 
@@ -488,16 +527,22 @@ public:
         addAndMakeVisible (heading);
         listModel->rowCount = [this] { return editor.getLockedClusters().size(); };
         listModel->rowText = [this] (int row) { return editor.lockedRowText (row); };
+        listModel->showPlayButton = true;
+        listModel->rowClicked = [this] (int row, int x)
+        {
+            if (x >= list.getWidth() - 42)
+                editor.requestLockedPreview (row);
+        };
         listModel->selectionChanged = [this] { updateButtons(); };
         list.setModel (listModel.get());
         list.setRowHeight (38);
         list.setColour (juce::ListBox::backgroundColourId, juce::Colour (0xff242a2c));
+        list.setTooltip ("Click a row to select it for actions, or click its play button to audition it.");
         addAndMakeVisible (list);
         addAndMakeVisible (moveUp);
         addAndMakeVisible (moveDown);
         addAndMakeVisible (rename);
         addAndMakeVisible (deleteButton);
-        addAndMakeVisible (preview);
         addAndMakeVisible (clear);
         addAndMakeVisible (save);
         addAndMakeVisible (load);
@@ -505,7 +550,6 @@ public:
         moveDown.onClick = [this] { editor.moveLocked (list.getSelectedRow(), 1); };
         rename.onClick = [this] { editor.renameLocked (list.getSelectedRow()); };
         deleteButton.onClick = [this] { editor.deleteLocked (list.getSelectedRow()); };
-        preview.onClick = [this] { editor.requestLockedPreview (list.getSelectedRow()); };
         clear.onClick = [this] { editor.clearKit(); };
         save.onClick = [this] { editor.savePreset(); };
         load.onClick = [this] { editor.loadPreset(); };
@@ -543,8 +587,7 @@ public:
         moveDown.setBounds (actions.removeFromLeft (100)); actions.removeFromLeft (10);
         rename.setBounds (actions.removeFromLeft (110)); actions.removeFromLeft (8);
         deleteButton.setBounds (actions.removeFromLeft (90)); actions.removeFromLeft (8);
-        preview.setBounds (actions.removeFromLeft (145)); actions.removeFromLeft (8);
-        clear.setBounds (actions.removeFromLeft (110));
+        clear.setBounds (actions.removeFromRight (110));
         list.setBounds (area);
     }
 
@@ -557,7 +600,6 @@ private:
         moveDown.setEnabled (hasSelection && row + 1 < editor.getLockedClusters().size() && ! editor.isBusy());
         rename.setEnabled (hasSelection && ! editor.isBusy());
         deleteButton.setEnabled (hasSelection && ! editor.isBusy());
-        preview.setEnabled (hasSelection && ! editor.isBusy());
         clear.setEnabled (! editor.getLockedClusters().isEmpty() && ! editor.isBusy());
         save.setEnabled (! editor.getLockedClusters().isEmpty() && ! editor.isBusy());
         load.setEnabled (! editor.isBusy());
@@ -568,7 +610,7 @@ private:
     juce::Label heading;
     juce::TextButton moveUp { "Move up" }, moveDown { "Move down" }, rename { "Rename" };
     juce::TextButton deleteButton { "Delete" };
-    juce::TextButton preview { "Preview selected" }, clear { "Clear kit..." };
+    juce::TextButton clear { "Clear kit..." };
     juce::TextButton save { "Save preset..." }, load { "Load preset..." };
 };
 
@@ -585,7 +627,7 @@ public:
         setupLabel (bpmLabel, "BPM");
         setupLabel (seedLabel, "Seed");
         setupLabel (stepsLabel, "Steps");
-        setupLabel (hint, "Up to 4 clusters/piece - max 5 expression hits/cluster - one soft + loud sample per hit - noise 0.30");
+        setupLabel (hint, "Click rows to select; use play to audition. Up to 4 clusters/piece, 5 hits/cluster (original + soft/loud), noise 0.30.");
         addAndMakeVisible (styleLabel); addAndMakeVisible (style);
         addAndMakeVisible (piecesLabel); addAndMakeVisible (pieceList);
         addAndMakeVisible (pieceEntry); addAndMakeVisible (addPiece); addAndMakeVisible (removePiece);
@@ -626,29 +668,51 @@ public:
 
         listModel->rowCount = [this] { return editor.getPendingClusters().size(); };
         listModel->rowText = [this] (int row) { return editor.pendingRowText (row); };
+        listModel->rowIsChecked = [this] (int row) { return selectedRows.contains (row); };
+        listModel->showPlayButton = true;
+        listModel->rowClicked = [this] (int row, int x)
+        {
+            if (x >= list.getWidth() - 42)
+                editor.requestPreview (row);
+            else
+                toggleRowSelection (row);
+        };
         listModel->selectionChanged = [this] { updateButtons(); };
-        listModel->doubleClick = [this] (int row) { editor.requestPreview (row); };
         list.setModel (listModel.get());
         list.setRowHeight (38);
-        list.setMultipleSelectionEnabled (true);
         list.setColour (juce::ListBox::backgroundColourId, juce::Colour (0xff242a2c));
+        list.setTooltip ("Click a cluster row to toggle selection, or click its play button to audition it.");
         addAndMakeVisible (list);
-        addAndMakeVisible (generate); addAndMakeVisible (preview);
+        addAndMakeVisible (generate);
         addAndMakeVisible (lock); addAndMakeVisible (discard);
         generate.onClick = [this]
         {
+            selectedRows.clear();
             editor.requestGenerate (style.getText(), kitPieces.joinIntoString (","), bars.getText().getIntValue(),
                                     bpm.getText().getIntValue(), seed.getText().getIntValue(),
                                     steps.getText().getIntValue());
         };
-        preview.onClick = [this] { editor.requestPreview (list.getSelectedRow()); };
-        lock.onClick = [this] { editor.requestLockSelected (list.getSelectedRows()); };
-        discard.onClick = [this] { editor.discardPending(); };
+        lock.onClick = [this] { editor.requestLockSelected (selectedRows); };
+        discard.onClick = [this]
+        {
+            selectedRows.clear();
+            editor.discardPending();
+        };
         refresh();
     }
 
     void refresh() override
     {
+        const auto pendingCount = editor.getPendingClusters().size();
+        if (pendingCount == 0)
+            selectedRows.clear();
+        else
+        for (int index = selectedRows.size() - 1; index >= 0; --index)
+            {
+                const auto row = selectedRows[index];
+                if (row >= pendingCount)
+                    selectedRows.removeRange (juce::Range<int> (row, row + 1));
+            }
         list.updateContent();
         updateButtons();
     }
@@ -679,8 +743,7 @@ public:
         generate.setBounds (area.removeFromTop (38));
         area.removeFromTop (9);
         auto buttons = area.removeFromBottom (40);
-        preview.setBounds (buttons.removeFromLeft (145)); buttons.removeFromLeft (8);
-        lock.setBounds (buttons.removeFromLeft (155)); buttons.removeFromLeft (8);
+        lock.setBounds (buttons.removeFromLeft (165)); buttons.removeFromLeft (8);
         discard.setBounds (buttons.removeFromLeft (155));
         area.removeFromBottom (8);
         list.setBounds (area);
@@ -703,7 +766,7 @@ private:
     void updateButtons()
     {
         const auto hasPending = ! editor.getPendingClusters().isEmpty();
-        const auto selected = ! list.getSelectedRows().isEmpty();
+        const auto selected = ! selectedRows.isEmpty();
         const auto progressText = editor.statusMessage;
         auto calls = juce::String();
         auto percent = juce::String();
@@ -754,15 +817,26 @@ private:
         if (editor.isBusy() && editor.currentOperation == "lock")
             lock.setButtonText (compact);
         else
-            lock.setButtonText ("Lock selection");
+            lock.setButtonText ("Lock selected clusters");
         generate.setTooltip (editor.statusMessage);
         lock.setTooltip (editor.statusMessage);
         generate.setEnabled (! editor.isBusy() && ! hasPending && ! kitPieces.isEmpty());
         addPiece.setEnabled (! editor.isBusy());
         removePiece.setEnabled (! editor.isBusy() && pieceList.getSelectedRow() >= 0 && kitPieces.size() > 0);
-        preview.setEnabled (! editor.isBusy() && selected);
+        list.setEnabled (! editor.isBusy() && hasPending);
         lock.setEnabled (! editor.isBusy() && selected);
         discard.setEnabled (! editor.isBusy() && hasPending);
+    }
+
+    void toggleRowSelection (int row)
+    {
+        if (editor.isBusy() || row < 0 || row >= editor.getPendingClusters().size()) return;
+        if (selectedRows.contains (row))
+            selectedRows.removeRange (juce::Range<int> (row, row + 1));
+        else
+            selectedRows.addRange (juce::Range<int> (row, row + 1));
+        list.repaintRow (row);
+        updateButtons();
     }
 
     std::unique_ptr<ClusterRows> listModel;
@@ -774,7 +848,8 @@ private:
     juce::StringArray kitPieces;
     juce::TextButton addPiece { "Add piece" }, removePiece { "Remove selected" };
     juce::TextButton generate { "Generate kit pieces and extract clusters" };
-    juce::TextButton preview { "Preview selected" }, lock { "Lock selection" }, discard { "Discard batch" };
+    juce::TextButton lock { "Lock selected clusters" }, discard { "Discard batch" };
+    juce::SparseSet<int> selectedRows;
 };
 
 DrumSamplerAudioProcessorEditor::DrumSamplerAudioProcessorEditor (DrumSamplerAudioProcessor& owner)
