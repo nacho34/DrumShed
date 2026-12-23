@@ -180,7 +180,9 @@ public:
         status.setColour (juce::Label::textColourId, juce::Colour (0xffc3d1cf));
         addAndMakeVisible (status);
         savePresetButton.onClick = [this] { editor.savePreset(); };
+        loadPresetButton.onClick = [this] { editor.loadPreset(); };
         addAndMakeVisible (savePresetButton);
+        addAndMakeVisible (loadPresetButton);
         filterGroup.setText ("Per-pad mix and filters");
         addAndMakeVisible (filterGroup);
         filterPadLabel.setJustificationType (juce::Justification::centredLeft);
@@ -287,6 +289,7 @@ public:
                                   : "No locked clusters. Generate and lock sounds, or load a preset.",
                         juce::dontSendNotification);
         savePresetButton.setEnabled (! clusters.isEmpty() && ! editor.isBusy());
+        loadPresetButton.setEnabled (! editor.isBusy());
         if (clusters.size() != lastClusterCount)
         {
             lastClusterCount = clusters.size();
@@ -313,7 +316,10 @@ public:
     {
         auto area = getLocalBounds().reduced (30);
         auto statusRow = area.removeFromTop (36);
-        auto saveBounds = statusRow.removeFromRight (138);
+        auto loadBounds = statusRow.removeFromRight (126);
+        loadPresetButton.setBounds (loadBounds.withSizeKeepingCentre (loadBounds.getWidth(), 28));
+        statusRow.removeFromRight (6);
+        auto saveBounds = statusRow.removeFromRight (126);
         savePresetButton.setBounds (saveBounds.withSizeKeepingCentre (saveBounds.getWidth(), 28));
         status.setBounds (statusRow);
         area.removeFromTop (8);
@@ -459,7 +465,7 @@ private:
     }
 
     juce::Label status;
-    juce::TextButton savePresetButton { "Save preset..." };
+    juce::TextButton savePresetButton { "Save preset..." }, loadPresetButton { "Load preset..." };
     juce::GroupComponent filterGroup;
     juce::Label filterPadLabel, volumeLabel, attackLabel, sensitivityLabel;
     juce::Label highPassFrequencyLabel, highPassQLabel, lowPassFrequencyLabel, lowPassQLabel;
@@ -491,11 +497,15 @@ public:
         addAndMakeVisible (moveDown);
         addAndMakeVisible (rename);
         addAndMakeVisible (deleteButton);
+        addAndMakeVisible (preview);
+        addAndMakeVisible (save);
         addAndMakeVisible (load);
         moveUp.onClick = [this] { editor.moveLocked (list.getSelectedRow(), -1); };
         moveDown.onClick = [this] { editor.moveLocked (list.getSelectedRow(), 1); };
         rename.onClick = [this] { editor.renameLocked (list.getSelectedRow()); };
         deleteButton.onClick = [this] { editor.deleteLocked (list.getSelectedRow()); };
+        preview.onClick = [this] { editor.requestLockedPreview (list.getSelectedRow()); };
+        save.onClick = [this] { editor.savePreset(); };
         load.onClick = [this] { editor.loadPreset(); };
         refresh();
     }
@@ -518,14 +528,20 @@ public:
     void resized() override
     {
         auto area = getLocalBounds().reduced (18);
-        heading.setBounds (area.removeFromTop (34));
+        auto header = area.removeFromTop (34);
+        auto loadBounds = header.removeFromRight (126);
+        load.setBounds (loadBounds);
+        header.removeFromRight (6);
+        auto saveBounds = header.removeFromRight (126);
+        save.setBounds (saveBounds);
+        heading.setBounds (header);
         area.removeFromTop (6);
         auto actions = area.removeFromBottom (42);
         moveUp.setBounds (actions.removeFromLeft (95)); actions.removeFromLeft (6);
         moveDown.setBounds (actions.removeFromLeft (100)); actions.removeFromLeft (10);
         rename.setBounds (actions.removeFromLeft (110)); actions.removeFromLeft (8);
-        deleteButton.setBounds (actions.removeFromLeft (90));
-        load.setBounds (actions.removeFromRight (120));
+        deleteButton.setBounds (actions.removeFromLeft (90)); actions.removeFromLeft (8);
+        preview.setBounds (actions.removeFromLeft (145));
         list.setBounds (area);
     }
 
@@ -538,6 +554,8 @@ private:
         moveDown.setEnabled (hasSelection && row + 1 < editor.getLockedClusters().size() && ! editor.isBusy());
         rename.setEnabled (hasSelection && ! editor.isBusy());
         deleteButton.setEnabled (hasSelection && ! editor.isBusy());
+        preview.setEnabled (hasSelection && ! editor.isBusy());
+        save.setEnabled (! editor.getLockedClusters().isEmpty() && ! editor.isBusy());
         load.setEnabled (! editor.isBusy());
     }
 
@@ -546,7 +564,7 @@ private:
     juce::Label heading;
     juce::TextButton moveUp { "Move up" }, moveDown { "Move down" }, rename { "Rename" };
     juce::TextButton deleteButton { "Delete" };
-    juce::TextButton load { "Load preset..." };
+    juce::TextButton preview { "Preview selected" }, save { "Save preset..." }, load { "Load preset..." };
 };
 
 class DrumSamplerAudioProcessorEditor::GenerationPage final : public Page
@@ -760,7 +778,7 @@ DrumSamplerAudioProcessorEditor::DrumSamplerAudioProcessorEditor (DrumSamplerAud
     setSize (960, 680);
     setResizable (true, true);
     setResizeLimits (760, 640, 1400, 1100);
-    titleLabel.setText ("Stable Audio Drum Kit", juce::dontSendNotification);
+    titleLabel.setText ("Drum Shed", juce::dontSendNotification);
     titleLabel.setColour (juce::Label::textColourId, juce::Colour (0xffe5eceb));
     titleLabel.setFont (juce::Font (juce::FontOptions (18.0f, juce::Font::bold)));
     addAndMakeVisible (titleLabel);
@@ -934,6 +952,43 @@ void DrumSamplerAudioProcessorEditor::requestPreview (int row)
     }
     samplerProcessor.setPreviewHits (std::move (hits));
     statusMessage = "Auditioning " + stringProperty (cluster, "cluster_id") + " using its representative hits.";
+    refreshPages();
+}
+
+void DrumSamplerAudioProcessorEditor::requestLockedPreview (int row)
+{
+    if (busy || row < 0 || row >= lockedClusters.size()) return;
+
+    const auto& cluster = lockedClusters.getReference (row);
+    const auto bank = property (cluster, "bank");
+    if (! bank.isArray() || bank.getArray()->isEmpty())
+    {
+        appendConsole ("Cluster " + stringProperty (cluster, "name") + " contains no audio hits.");
+        return;
+    }
+
+    std::vector<DrumHit> hits;
+    juce::String error;
+    for (int index = 0; index < juce::jmin (5, bank.getArray()->size()); ++index)
+    {
+        const auto& bankHit = bank.getArray()->getReference (index);
+        const auto paths = property (bankHit, "audio_paths");
+        const auto originalPath = stringProperty (paths, "original");
+        DrumHit hit;
+        if (originalPath.isEmpty() || ! readAudio (juce::File (originalPath), hit.original, error))
+        {
+            appendConsole (error.isEmpty() ? "No original audio is available for the selected kit piece." : error);
+            return;
+        }
+        hit.soft = hit.original;
+        hit.loud = hit.original;
+        hit.memberIndex = property (bankHit, "member_index").toString().getIntValue();
+        hit.sourceHitIndex = property (bankHit, "source_hit_index").toString().getIntValue();
+        hits.push_back (std::move (hit));
+    }
+
+    samplerProcessor.setPreviewHits (std::move (hits));
+    statusMessage = "Auditioning " + stringProperty (cluster, "name") + " using its original hits.";
     refreshPages();
 }
 

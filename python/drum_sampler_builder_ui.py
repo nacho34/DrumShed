@@ -923,7 +923,7 @@ def load_sampler_preset(path: Path) -> list[dict]:
 class DrumSamplerBuilderUI:
     def __init__(self, root: Tk):
         self.root = root
-        self.root.title("Stable Audio Drum Kit Builder")
+        self.root.title("Drum Shed")
         self.root.geometry("1120x980")
         self.log_queue: queue.Queue = queue.Queue()
         self.device_scan_lock = threading.Lock()

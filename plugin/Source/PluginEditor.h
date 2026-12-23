@@ -21,6 +21,7 @@ public:
                           int bars, int bpm, int seed, int steps);
     void requestLockSelected (const juce::SparseSet<int>& rows);
     void requestPreview (int row);
+    void requestLockedPreview (int row);
     void discardPending();
     void renameLocked (int row);
     void moveLocked (int row, int direction);

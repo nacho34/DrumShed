@@ -65,7 +65,7 @@ cmake --build build --target StableAudioDrumSampler_AU -j 4
 The AU component is built under:
 
 ```text
-build/StableAudioDrumSampler_artefacts/Release/AU/Stable Audio Drum Sampler.component
+build/StableAudioDrumSampler_artefacts/Release/AU/Drum Shed.component
 ```
 
 Build the standalone app with `--target StableAudioDrumSampler_Standalone`.

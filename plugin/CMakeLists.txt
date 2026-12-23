@@ -24,11 +24,11 @@ endif()
 set(DRUM_BACKEND_SCRIPT "${DRUMSHED_ROOT}/python/backend.py")
 
 juce_add_plugin(StableAudioDrumSampler
-    COMPANY_NAME "Weslooper"
-    BUNDLE_ID "com.weslooper.stableaudiodrumsampler"
-    PLUGIN_MANUFACTURER_CODE Wslo
+    COMPANY_NAME "Wesley Studios"
+    BUNDLE_ID "com.wesleystudios.drumshed"
+    PLUGIN_MANUFACTURER_CODE WSty
     PLUGIN_CODE Drm1
-    PRODUCT_NAME "Stable Audio Drum Sampler"
+    PRODUCT_NAME "Drum Shed"
     DESCRIPTION "Prompt-generated drum clusters with velocity expressions"
     FORMATS AU VST3 Standalone
     IS_SYNTH TRUE
