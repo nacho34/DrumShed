@@ -498,6 +498,7 @@ public:
         addAndMakeVisible (rename);
         addAndMakeVisible (deleteButton);
         addAndMakeVisible (preview);
+        addAndMakeVisible (clear);
         addAndMakeVisible (save);
         addAndMakeVisible (load);
         moveUp.onClick = [this] { editor.moveLocked (list.getSelectedRow(), -1); };
@@ -505,6 +506,7 @@ public:
         rename.onClick = [this] { editor.renameLocked (list.getSelectedRow()); };
         deleteButton.onClick = [this] { editor.deleteLocked (list.getSelectedRow()); };
         preview.onClick = [this] { editor.requestLockedPreview (list.getSelectedRow()); };
+        clear.onClick = [this] { editor.clearKit(); };
         save.onClick = [this] { editor.savePreset(); };
         load.onClick = [this] { editor.loadPreset(); };
         refresh();
@@ -541,7 +543,8 @@ public:
         moveDown.setBounds (actions.removeFromLeft (100)); actions.removeFromLeft (10);
         rename.setBounds (actions.removeFromLeft (110)); actions.removeFromLeft (8);
         deleteButton.setBounds (actions.removeFromLeft (90)); actions.removeFromLeft (8);
-        preview.setBounds (actions.removeFromLeft (145));
+        preview.setBounds (actions.removeFromLeft (145)); actions.removeFromLeft (8);
+        clear.setBounds (actions.removeFromLeft (110));
         list.setBounds (area);
     }
 
@@ -555,6 +558,7 @@ private:
         rename.setEnabled (hasSelection && ! editor.isBusy());
         deleteButton.setEnabled (hasSelection && ! editor.isBusy());
         preview.setEnabled (hasSelection && ! editor.isBusy());
+        clear.setEnabled (! editor.getLockedClusters().isEmpty() && ! editor.isBusy());
         save.setEnabled (! editor.getLockedClusters().isEmpty() && ! editor.isBusy());
         load.setEnabled (! editor.isBusy());
     }
@@ -564,7 +568,8 @@ private:
     juce::Label heading;
     juce::TextButton moveUp { "Move up" }, moveDown { "Move down" }, rename { "Rename" };
     juce::TextButton deleteButton { "Delete" };
-    juce::TextButton preview { "Preview selected" }, save { "Save preset..." }, load { "Load preset..." };
+    juce::TextButton preview { "Preview selected" }, clear { "Clear kit..." };
+    juce::TextButton save { "Save preset..." }, load { "Load preset..." };
 };
 
 class DrumSamplerAudioProcessorEditor::GenerationPage final : public Page
@@ -1085,6 +1090,45 @@ void DrumSamplerAudioProcessorEditor::deleteLocked (int row)
         }));
 }
 
+void DrumSamplerAudioProcessorEditor::clearKit()
+{
+    if (busy || lockedClusters.isEmpty()) return;
+
+    juce::Component::SafePointer<DrumSamplerAudioProcessorEditor> safeThis (this);
+    juce::AlertWindow::showYesNoCancelBox (
+        juce::AlertWindow::WarningIcon, "Clear current kit?",
+        "Would you like to save the current kit before clearing it? Choosing No clears it without saving.",
+        "Save then clear", "Clear without saving", "Cancel", this,
+        juce::ModalCallbackFunction::create ([safeThis] (int result)
+        {
+            if (safeThis == nullptr) return;
+            if (result == 1)
+            {
+                safeThis->clearAfterPresetSave = true;
+                safeThis->savePreset();
+            }
+            else if (result == 2)
+            {
+                safeThis->clearKitNow();
+            }
+        }));
+}
+
+void DrumSamplerAudioProcessorEditor::clearKitNow()
+{
+    clearAfterPresetSave = false;
+    lockedClusters.clear();
+    pendingClusters.clear();
+    pendingStyleWords.clear();
+    samplerProcessor.replaceLockedClusters ({});
+    samplerProcessor.resetPadSettings();
+    statusMessage = "Kit cleared. The sampler is reset to an empty preset.";
+    appendConsole (statusMessage);
+    refreshPages();
+    if (lockedPage != nullptr) lockedPage->selectRow (-1);
+    if (samplerPage != nullptr) samplerPage->reloadSelectedSettings();
+}
+
 void DrumSamplerAudioProcessorEditor::savePreset()
 {
     if (busy || lockedClusters.isEmpty()) return;
@@ -1100,7 +1144,16 @@ void DrumSamplerAudioProcessorEditor::savePreset()
         {
             if (safeThis == nullptr) return;
             const auto file = chooser.getResult();
-            if (file.getFullPathName().isEmpty()) return;
+            if (file.getFullPathName().isEmpty())
+            {
+                if (safeThis->clearAfterPresetSave)
+                {
+                    safeThis->clearAfterPresetSave = false;
+                    safeThis->statusMessage = "Kit was not cleared because saving the preset was cancelled.";
+                    safeThis->refreshPages();
+                }
+                return;
+            }
             juce::Array<juce::var> clustersWithSettings;
             for (int index = 0; index < safeThis->lockedClusters.size(); ++index)
             {
@@ -1182,7 +1235,11 @@ void DrumSamplerAudioProcessorEditor::launchBackend (juce::var request,
     if (! requestFile.replaceWithText (juce::JSON::toString (request, true)))
     {
         appendConsole ("Could not write backend request file.");
-        setBusy (false, "Could not start the Python backend.");
+        const auto clearWasPending = clearAfterPresetSave;
+        clearAfterPresetSave = false;
+        setBusy (false, clearWasPending
+            ? "Preset save could not start; kit was not cleared."
+            : "Could not start the Python backend.");
         samplerProcessor.setArmed (samplerWasArmed);
         return;
     }
@@ -1195,7 +1252,11 @@ void DrumSamplerAudioProcessorEditor::launchBackend (juce::var request,
     if (! backendProcess.start (args, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
     {
         appendConsole ("Could not launch the Python backend. Check the paths in the build instructions.");
-        setBusy (false, "Could not launch the Python backend.");
+        const auto clearWasPending = clearAfterPresetSave;
+        clearAfterPresetSave = false;
+        setBusy (false, clearWasPending
+            ? "Preset save could not start; kit was not cleared."
+            : "Could not launch the Python backend.");
         samplerProcessor.setArmed (samplerWasArmed);
         requestFile.deleteFile();
         return;
@@ -1243,7 +1304,11 @@ void DrumSamplerAudioProcessorEditor::handleBackendMessage (const juce::String& 
         backendResultReceived = true;
         const auto error = stringProperty (message, "message", "Unknown backend error");
         appendConsole (error);
-        statusMessage = "Operation failed. See the console output.";
+        const auto clearWasPending = clearAfterPresetSave;
+        clearAfterPresetSave = false;
+        statusMessage = clearWasPending
+            ? "Preset save failed; kit was not cleared. See the console output."
+            : "Operation failed. See the console output.";
         samplerProcessor.setArmed (samplerWasArmed);
         setBusy (false, statusMessage);
         return;
@@ -1304,9 +1369,21 @@ void DrumSamplerAudioProcessorEditor::handleBackendMessage (const juce::String& 
     }
     else if (operation == "preset_save")
     {
-        statusMessage = "Sampler preset saved: " + stringProperty (payload, "path");
-        appendConsole (statusMessage);
-        samplerProcessor.setArmed (samplerWasArmed);
+        const auto shouldClear = clearAfterPresetSave;
+        clearAfterPresetSave = false;
+        if (shouldClear)
+        {
+            statusMessage = "Sampler preset saved: " + stringProperty (payload, "path");
+            appendConsole (statusMessage);
+            samplerProcessor.setArmed (samplerWasArmed);
+            clearKitNow();
+        }
+        else
+        {
+            statusMessage = "Sampler preset saved: " + stringProperty (payload, "path");
+            appendConsole (statusMessage);
+            samplerProcessor.setArmed (samplerWasArmed);
+        }
     }
     else if (operation == "preset_load")
     {
@@ -1472,7 +1549,11 @@ void DrumSamplerAudioProcessorEditor::timerCallback()
             {
                 appendConsole ("Python backend exited without a result (exit code "
                                + juce::String (backendProcess.getExitCode()) + ").");
-                statusMessage = "Backend operation failed. See the console output.";
+                const auto clearWasPending = clearAfterPresetSave;
+                clearAfterPresetSave = false;
+                statusMessage = clearWasPending
+                    ? "Preset save failed; kit was not cleared. See the console output."
+                    : "Backend operation failed. See the console output.";
                 samplerProcessor.setArmed (samplerWasArmed);
                 setBusy (false, statusMessage);
             }

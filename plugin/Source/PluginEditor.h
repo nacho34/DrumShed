@@ -26,6 +26,7 @@ public:
     void renameLocked (int row);
     void moveLocked (int row, int direction);
     void deleteLocked (int row);
+    void clearKit();
     void savePreset();
     void loadPreset();
     void refreshPages();
@@ -46,6 +47,7 @@ private:
     void appendConsole (const juce::String& message);
     void applyLockedClusters (const juce::Array<juce::var>& clusters);
     void launchPresetLoadChooser();
+    void clearKitNow();
     bool buildProcessorClusters (const juce::Array<juce::var>& source,
                                  std::vector<DrumCluster>& result, juce::String& error);
     static juce::var makeObject();
@@ -76,6 +78,7 @@ private:
     bool showConsole = false;
     bool backendResultReceived = false;
     bool samplerWasArmed = false;
+    bool clearAfterPresetSave = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DrumSamplerAudioProcessorEditor)
 };
